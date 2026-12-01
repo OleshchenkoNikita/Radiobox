@@ -2172,6 +2172,7 @@ document.addEventListener('DOMContentLoaded', () => {
              const buyText = isUA ? " | Купити в RadioBox" : " | Купить в RadioBox";
              pageTitle = defaultTitle + buyText;
         }
+        pageTitle = pageTitle.replace(/\s*\|\s*RadioBox(\s*\|\s*RadioBox)+$/i, ' | RadioBox');
         document.title = pageTitle;
 
         // --- DESCRIPTION ---

@@ -285,7 +285,8 @@
             }
 
             const finalTitle = getSafeTitle(product);
-            document.title = finalTitle + " — RadioBox";
+            const cleanBaseTitle = (finalTitle || '').replace(/\s*[|\-—]\s*RadioBox\s*$/i, '').trim();
+            document.title = `${cleanBaseTitle} | RadioBox`;
 
             let imagesList = [];
             if (product.images && product.images.length > 0) imagesList = product.images;

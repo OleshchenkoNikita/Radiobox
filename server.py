@@ -594,13 +594,16 @@ def serve_static(path):
                             product_data = p_dict
             # --- КОНЕЦ НОВОГО БЛОКА ---
 
+            is_ua = path.startswith('ua/') or '/ua/' in request.path
+
             return render_template_string(
                 html_content,
                 gtm_id=gtm_id,
                 purchase_data=purchase_data,
-                product=product_data, # Передаем реальный товар для SEO!
+                product=product_data,  # Передаем реальный товар для SEO!
                 category=SafeObject(),
-                request=request # Передаем request, чтобы получить полный URL сайта
+                request=request,  # Передаем request, чтобы получить полный URL сайта
+                is_ua=is_ua
             )
         except FileNotFoundError:
             return "Not found", 404
