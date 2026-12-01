@@ -24,7 +24,6 @@ from flask_login import current_user
 from dotenv import load_dotenv
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-from flask_socketio import SocketIO, emit, join_room, leave_room
 from jinja2 import Undefined
 
 load_dotenv()
@@ -146,7 +145,6 @@ EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD", "")
 DB_NAME = "radiobox.db"
 # Берем ключ из .env, а если его там нет — генерируем случайный (для безопасности)
 app.secret_key = os.getenv("SECRET_KEY", os.urandom(24))
-socketio = SocketIO(app, cors_allowed_origins="*")
 
 def cleanup_deleted_products():
     """Удаляет товары из корзины старше 30 дней"""
@@ -255,29 +253,6 @@ def init_db():
                 created_at TEXT
             )
         ''')
-
-        # 8. ЧАТ: Тикеты (Диалоги)
-        cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS tickets (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        client_id TEXT NOT NULL, -- Может быть email авторизованного пользователя или уникальный токен сессии
-                        status TEXT DEFAULT 'open', -- 'open' (активен) или 'closed' (завершен)
-                        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                    )
-                ''')
-
-        # 9. ЧАТ: Сообщения
-        cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS messages (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        ticket_id INTEGER NOT NULL,
-                        sender TEXT NOT NULL, -- Кто написал: 'client' или 'manager'
-                        text TEXT NOT NULL,
-                        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                        FOREIGN KEY (ticket_id) REFERENCES tickets (id) ON DELETE CASCADE
-                    )
-                ''')
 
         # 10. Сопутствующие товары (связь многие-ко-многим)
         cursor.execute('''
@@ -430,11 +405,6 @@ def init_db():
             cursor.execute("INSERT INTO admins (login, password) VALUES (?, ?)", ("admin", pw_hash))
             print("[Init] Создан админ по умолчанию: admin / admin123")
 
-        # Обновляем таблицу tickets (если она уже создана)
-        try:
-            cursor.execute("ALTER TABLE tickets ADD COLUMN unread_admin INTEGER DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass  # Колонка уже существует
 
         # === МАССОВОЕ ОБНОВЛЕНИЕ СТАТУСОВ ===
         # Если заказ оплачен, но статус не "Оплаченный" — исправляем
@@ -3469,172 +3439,6 @@ def get_public_settings():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
-# === API ЧАТА (REST) ===
-
-@app.route('/api/chat/init', methods=['POST'])
-def init_chat():
-    """Создает новый тикет или возвращает существующий по client_id"""
-    data = request.json
-    client_id = data.get('client_id')  # Это сгенерированный ID на клиенте или email
-
-    if not client_id:
-        return jsonify({"success": False, "error": "No client_id"})
-
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-
-        # Ищем открытый тикет для этого клиента
-        cursor.execute("SELECT id FROM tickets WHERE client_id = ? AND status = 'open'", (client_id,))
-        row = cursor.fetchone()
-
-        if row:
-            ticket_id = row['id']
-        else:
-            # Создаем новый тикет с правильным локальным временем
-            local_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            cursor.execute("INSERT INTO tickets (client_id, created_at, updated_at) VALUES (?, ?, ?)",
-                           (client_id, local_time, local_time))
-            conn.commit()
-            ticket_id = cursor.lastrowid
-
-    return jsonify({"success": True, "ticket_id": ticket_id})
-
-
-@app.route('/api/chat/history/<int:ticket_id>', methods=['GET'])
-def get_chat_history(ticket_id):
-    """Возвращает историю сообщений для конкретного тикета"""
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT sender, text, created_at FROM messages WHERE ticket_id = ? ORDER BY id ASC",
-                       (ticket_id,))
-        messages = [dict(row) for row in cursor.fetchall()]
-
-    return jsonify({"success": True, "messages": messages})
-
-
-# === ЧАТ (WebSockets) ===
-
-@socketio.on('join')
-def on_join(data):
-    """Подключение к комнате конкретного тикета"""
-    room = str(data.get('ticket_id'))
-    if room:
-        join_room(room)
-
-@socketio.on('send_message')
-def handle_message(data):
-    """Обработка нового сообщения"""
-    ticket_id = data.get('ticket_id')
-    sender = data.get('sender')  # 'client' или 'manager'
-    text = data.get('text')
-    lang = data.get('lang', 'ru')
-
-    if not ticket_id or not text:
-        return
-
-    # Генерируем локальное киевское время
-    created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    with sqlite3.connect(DB_NAME) as conn:
-        cursor = conn.cursor()
-        # ЯВНО передаем created_at в базу
-        cursor.execute(
-            "INSERT INTO messages (ticket_id, sender, text, created_at) VALUES (?, ?, ?, ?)",
-            (ticket_id, sender, text, created_at)
-        )
-        # ЯВНО обновляем время тикета и флаг непрочитанности
-        if sender == 'client':
-            cursor.execute("UPDATE tickets SET updated_at = ?, unread_admin = 1 WHERE id = ?", (created_at, ticket_id))
-        else:
-            cursor.execute("UPDATE tickets SET updated_at = ? WHERE id = ?", (created_at, ticket_id))
-        conn.commit()
-
-    # Рассылаем сообщение в комнату
-    emit('receive_message', {
-        'ticket_id': ticket_id,
-        'sender': sender,
-        'text': text,
-        'created_at': created_at
-    }, to=str(ticket_id))
-
-    if sender == 'client':
-        emit('admin_new_message', {}, to='admin_global')
-
-    # --- Логика автоответа в нерабочее время ---
-    if sender == 'client':
-        current_hour = datetime.now().hour  # Теперь здесь будет правильное киевское время!
-        if current_hour < 9 or current_hour >= 18:
-            auto_text = "Сообщение отправлено! Ответ придёт в рабочее время."
-            if lang == 'ua':
-                auto_text = "Повідомлення відправлено! Відповідь надійде в робочий час."
-
-            auto_created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-            with sqlite3.connect(DB_NAME) as conn:
-                conn.execute(
-                    "INSERT INTO messages (ticket_id, sender, text, created_at) VALUES (?, 'manager', ?, ?)",
-                    (ticket_id, auto_text, auto_created_at)
-                )
-                conn.commit()
-
-            emit('receive_message', {
-                'ticket_id': ticket_id,
-                'sender': 'manager',
-                'text': auto_text,
-                'created_at': auto_created_at
-            }, to=str(ticket_id))
-
-# === СТРАНИЦА ЧАТА (АДМИН) ===
-@app.route('/admin/<lang>/messages')
-@role_required('manager', 'superadmin')
-def admin_messages_page(lang):
-    if lang not in ['ru', 'ua']: return redirect('/admin/ru/messages')
-    try:
-        with open(f'admin/{lang}/messages.html', 'r', encoding='utf-8') as f:
-            return render_template_string(f.read())
-    except FileNotFoundError:
-        return f"Error: File admin/{lang}/messages.html not found!"
-
-# === API: ПОЛУЧИТЬ СПИСОК ТИКЕТОВ ===
-@app.route('/api/admin/chat/tickets', methods=['GET'])
-@role_required('manager', 'superadmin')
-def admin_get_tickets():
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        # Сортируем так, чтобы тикеты с новыми сообщениями были сверху
-        cursor.execute("SELECT * FROM tickets ORDER BY updated_at DESC")
-        tickets = [dict(row) for row in cursor.fetchall()]
-    return jsonify({"success": True, "tickets": tickets})
-
-
-@app.route('/api/admin/chat/ticket/<int:ticket_id>', methods=['DELETE'])
-@role_required('manager', 'superadmin')
-def admin_delete_ticket(ticket_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        cursor = conn.cursor()
-        # Удаляем тикет. Каскадное удаление автоматически сотрет все сообщения из таблицы messages.
-        cursor.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
-        conn.commit()
-
-    # Уведомляем клиента по WebSocket, что этот чат удален
-    socketio.emit('ticket_deleted', {'ticket_id': ticket_id}, to=str(ticket_id))
-
-    return jsonify({"success": True})
-
-@app.route('/api/admin/chat/read/<int:ticket_id>', methods=['POST'])
-@role_required('manager', 'superadmin')
-def admin_mark_read(ticket_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE tickets SET unread_admin = 0 WHERE id = ?", (ticket_id,))
-        conn.commit()
-    return jsonify({"success": True})
-
-init_db()
-
-
 def get_feed_data(lang):
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
@@ -3993,7 +3797,12 @@ def public_get_related_products(pid):
 if __name__ == '__main__':
     print("Сервер запущен. Админка: http://127.0.0.1:5000/admin")
 
-    # Читаем режим отладки из .env. Если там True - будет True, иначе False.
-    is_debug = os.getenv("FLASK_DEBUG", "False").lower() in ("true", "1", "t")
-    # Измененный запуск для поддержки WebSockets
-    socketio.run(app, debug=is_debug, port=5000, allow_unsafe_werkzeug=True)
+    is_debug = os.getenv("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
+    kwargs = {"host": "0.0.0.0", "port": 5000, "debug": is_debug}
+    if not is_debug:
+        kwargs["allow_unsafe_werkzeug"] = True
+    try:
+        app.run(**kwargs)
+    except TypeError:
+        kwargs.pop("allow_unsafe_werkzeug", None)
+        app.run(**kwargs)
