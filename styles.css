@@ -2994,3 +2994,58 @@ video::-webkit-media-controls-panel {
         border-bottom: none !important; /* Убираем лишнюю линию */
     }
 }
+
+.admin-photo-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.admin-photo-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.admin-photo-eye-btn {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.admin-photo-eye-btn:hover {
+  background: #2563eb;
+  color: #fff;
+  transform: scale(1.05);
+}
+
+#gallery_container .admin-photo-eye-btn {
+  width: 20px;
+  height: 20px;
+  bottom: 2px;
+  left: 2px;
+  border-radius: 4px;
+}
+
+#gallery_container .admin-photo-eye-btn svg {
+  width: 12px;
+  height: 12px;
+}

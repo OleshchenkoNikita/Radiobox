@@ -572,5 +572,13 @@ async function uploadKeepinXlsx(input) {
         </div>
     </div>
 
+<!-- Модальне вікно збільшеного перегляду фото -->
+<div id="photoLightboxModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.8); align-items:center; justify-content:center; padding:20px;" onclick="if(event.target === this) AdminProducts.closePhotoPreview()">
+  <div style="position:relative; max-width:90vw; max-height:90vh; background:#fff; border-radius:10px; padding:12px; box-shadow:0 20px 50px rgba(0,0,0,0.4); display:flex; align-items:center; justify-content:center;">
+    <button type="button" onclick="AdminProducts.closePhotoPreview()" title="Закрити" style="position:absolute; top:-12px; right:-12px; width:34px; height:34px; border-radius:50%; border:none; background:#0f172a; color:#fff; font-size:18px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center;">✕</button>
+    <img id="photoLightboxImg" src="" alt="Збільшене фото" style="max-width:85vw; max-height:80vh; object-fit:contain; display:block; border-radius:6px;">
+  </div>
+</div>
+
 </body>
 </html>

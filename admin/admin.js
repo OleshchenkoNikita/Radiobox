@@ -884,7 +884,7 @@ const AdminProducts = {
                      if (this.isVideo(mainImg)) {
                          mediaHtml = `<video id="preview_main" src="${mainImg}" style="width:100%; height:100%; object-fit:contain; display:block;" controls muted></video>`;
                      } else {
-                         mediaHtml = `<img id="preview_main" src="${mainImg}" style="width:100%; height:100%; object-fit:contain; display:block;">`;
+                         mediaHtml = `<img id="preview_main" src="${mainImg}" style="width:100%; height:100%; object-fit:contain; display:block;">${this.renderEyeButtonHtml(mainImg)}`;
                      }
                      container.innerHTML = mediaHtml + `<span id="placeholder_main" style="display:none; font-size:11px; color:#94a3b8; text-align:center;">Нет фото</span>`;
                  }
@@ -1008,7 +1008,7 @@ const AdminProducts = {
                 if(isVid) {
                     html = `<video src="${data.path}" style="width:100%; height:100%; object-fit:contain;" controls autoplay muted></video>`;
                 } else {
-                    html = `<img id="preview_main" src="${data.path}" style="width:100%; height:100%; object-fit:contain;">`;
+                    html = `<img id="preview_main" src="${data.path}" style="width:100%; height:100%; object-fit:contain;">${this.renderEyeButtonHtml(data.path)}`;
                 }
 
                 // Добавляем плейсхолдер (скрытый), чтобы структура не ломалась при следующем открытии
@@ -1047,6 +1047,8 @@ const AdminProducts = {
         div.style.cssText = 'position:relative; width:60px; height:60px; border:1px solid #ddd; border-radius:4px; background:#f8fafc; overflow:hidden;';
 
         let mediaHtml = '';
+        let eyeHtml = '';
+
         if (this.isVideo(path)) {
             // Если видео — показываем тег video
             mediaHtml = `<video src="${path}" style="width:100%; height:100%; object-fit:cover;" muted></video>
@@ -1056,10 +1058,12 @@ const AdminProducts = {
         } else {
             // Если фото
             mediaHtml = `<img src="${path}" style="width:100%; height:100%; object-fit:cover;">`;
+            eyeHtml = this.renderEyeButtonHtml(path);
         }
 
         div.innerHTML = `
             ${mediaHtml}
+            ${eyeHtml}
             <input type="hidden" class="gallery-item-path" value="${path}">
             <button type="button" onclick="this.parentElement.remove()"
                     style="position:absolute; top:0px; right:0px; background:rgba(239, 68, 68, 0.9); color:white; border:none; width:18px; height:18px; font-size:14px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center;">×</button>
@@ -1113,6 +1117,40 @@ const AdminProducts = {
             });
             this.load();
         } catch(e) { alert('Ошибка сети'); }
+    },
+
+    // --- ЛАЙТБОКС ПРОСМОТРА ФОТО ---
+    openPhotoPreview: function(src) {
+        if (!src) return;
+        const modal = document.getElementById('photoLightboxModal');
+        const img = document.getElementById('photoLightboxImg');
+        if (!modal || !img) return;
+        img.src = src;
+        modal.style.display = 'flex';
+    },
+
+    closePhotoPreview: function() {
+        const modal = document.getElementById('photoLightboxModal');
+        const img = document.getElementById('photoLightboxImg');
+        if (modal) modal.style.display = 'none';
+        if (img) img.src = '';
+    },
+
+    renderEyeButtonHtml: function(src) {
+        if (!src) return '';
+        const titleText = this.lang === 'ua' ? 'Переглянути фото' : 'Посмотреть фото';
+        const encodedSrc = encodeURIComponent(src);
+        return `
+            <button type="button"
+                    class="admin-photo-eye-btn"
+                    title="${titleText}"
+                    onclick="event.preventDefault(); event.stopPropagation(); AdminProducts.openPhotoPreview(decodeURIComponent('${encodedSrc}'))">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+            </button>
+        `;
     },
 
     closeModal: function() {
@@ -2336,68 +2374,6 @@ document.getElementById('bannerFileInput')?.addEventListener('change', function(
     }
 });
 
-// ==========================================
-// ГЛОБАЛЬНЫЕ УВЕДОМЛЕНИЯ О НОВЫХ СООБЩЕНИЯХ (ЧАТ)
-// ==========================================
-document.addEventListener('DOMContentLoaded', () => {
-    // Проверяем, не находимся ли мы уже на странице чата
-    const isMessagesPage = window.location.pathname.includes('/messages');
-
-    if (!isMessagesPage) {
-        // 1. Сразу проверяем непрочитанные при загрузке страницы
-        checkUnreadTickets();
-
-        // 2. Динамически подгружаем Socket.IO для фонового прослушивания
-        const script = document.createElement('script');
-        script.src = "https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js";
-        script.onload = () => {
-            const globalSocket = io();
-
-            globalSocket.on('connect', () => {
-                // Заходим в глобальную комнату админов
-                globalSocket.emit('join', { ticket_id: 'admin_global' });
-            });
-
-            // Слушаем специальное событие о новом сообщении
-            globalSocket.on('admin_new_message', () => {
-                // Только обновляем цифру в меню (без звука)
-                checkUnreadTickets();
-            });
-        };
-        document.head.appendChild(script);
-    }
-
-    async function checkUnreadTickets() {
-        try {
-            const res = await fetch('/api/admin/chat/tickets');
-            const data = await res.json();
-
-            if (data.success) {
-                let totalUnread = 0;
-                data.tickets.forEach(t => {
-                    if (t.unread_admin === 1) totalUnread++;
-                });
-
-                // Ищем ссылку на чат в боковом меню
-                const navLink = document.querySelector('.nav-links a[href*="/messages"]');
-                if (navLink) {
-                    const isUa = window.location.pathname.includes('/ua/');
-                    const linkText = isUa ? 'Повідомлення (Чат)' : 'Сообщения (Чат)';
-
-                    // Обновляем текст и бейдж
-                    if (totalUnread > 0) {
-                        navLink.innerHTML = `${linkText} <span style="background: #ef4444; color: white; border-radius: 12px; padding: 2px 8px; font-size: 11px; font-weight: bold; margin-left: 8px;">${totalUnread}</span>`;
-                    } else {
-                        navLink.innerHTML = linkText;
-                    }
-                }
-            }
-        } catch (e) {
-            console.error('Ошибка проверки тикетов', e);
-        }
-    }
-});
-
 // === УПРАВЛЕНИЕ РУЧНОЙ ВЫГРУЗКОЙ ФИДА ===
 const AdminExportFeed = {
     categories: [],
@@ -2813,3 +2789,17 @@ AdminProducts.saveRelatedProducts = async function(productId) {
         console.error("Ошибка сохранения сопутствующих товаров:", e);
     }
 };
+
+// Закрытие увеличенного просмотра фото по Esc (не закрывая форму товара)
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const lightbox = document.getElementById('photoLightboxModal');
+        if (lightbox && lightbox.style.display !== 'none') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof AdminProducts !== 'undefined' && AdminProducts.closePhotoPreview) {
+                AdminProducts.closePhotoPreview();
+            }
+        }
+    }
+}, true);
