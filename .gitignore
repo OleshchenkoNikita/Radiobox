@@ -30,3 +30,5 @@ certbot/
 # Игнорируем загруженные пользователями картинки (чтобы репозиторий не раздувался)
 assets/products/
 assets/banners/
+
+sync_crm.lock

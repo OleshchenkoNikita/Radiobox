@@ -12,6 +12,8 @@ import re
 import openpyxl
 import requests
 import time
+import threading
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from werkzeug.utils import secure_filename
 from datetime import datetime, timedelta
 from email.mime.text import MIMEText
@@ -2868,14 +2870,13 @@ def reset_vitrine_all():
     return "✅ Готово! Со всех товаров снята галочка 'На витрине'. Теперь добавь вручную только нужные."
 
 
-@app.route('/api/admin/sync_keepincrm', methods=['POST'])
-@role_required('manager', 'superadmin')
-def admin_sync_keepincrm():
+def run_keepincrm_sync():
+    """Общая функция синхронизации остатков и цен с KeepinCRM"""
     api_token = get_setting('crm_api_key')
     office_id = "40620"
 
     if not api_token:
-        return jsonify({"success": False, "error": "API ключ не найден"})
+        return {"success": False, "error": "API ключ не найден"}
 
     headers = {'X-Auth-Token': api_token.strip(), 'Accept': 'application/json'}
 
@@ -2909,14 +2910,11 @@ def admin_sync_keepincrm():
                     new_price = item.get('price_amount') or 0
                     new_stock = item.get('stock_available') or 0
 
-                    # Логика определения типа единицы измерения
                     crm_unit = str(item.get('unit', '')).lower().strip()
-                    # Если в CRM написано "комплект", "набір" или "set" — ставим 'set', иначе 'pcs'
                     new_unit_type = 'set' if any(x in crm_unit for x in ['комплект', 'набір', 'set']) else 'pcs'
 
                     stock_status = 1 if float(new_stock) > 0 else 0
 
-                    # Обновляем цену, остатки и тип единицы измерения (unit_type)
                     cursor.execute("""
                         UPDATE products 
                         SET price = ?, quantity = ?, qty_stock = ?, in_stock = ?, unit_type = ?
@@ -2930,13 +2928,23 @@ def admin_sync_keepincrm():
 
             conn.commit()
 
-        return jsonify({
+        # Сбрасываем кэш каталога, чтобы свежие остатки сразу появились на сайте
+        CATALOG_CACHE["data"] = None
+        CATALOG_CACHE["updated_at"] = 0
+
+        return {
             "success": True,
             "message": f"Синхронизация завершена!\nОбновлено: {updated_count}\nПроверено в CRM: {total_crm_items}"
-        })
+        }
 
     except Exception as e:
-        return jsonify({"success": False, "error": f"Ошибка: {str(e)}"})
+        return {"success": False, "error": f"Ошибка: {str(e)}"}
+
+
+@app.route('/api/admin/sync_keepincrm', methods=['POST'])
+@role_required('manager', 'superadmin')
+def admin_sync_keepincrm():
+    return jsonify(run_keepincrm_sync())
 
 
 @app.route('/api/webhooks/keepincrm', methods=['POST'])
@@ -3793,6 +3801,43 @@ def public_get_related_products(pid):
             products.append(p)
 
     return jsonify({"success": True, "items": products})
+
+def start_midnight_sync_scheduler():
+    def scheduler_loop():
+        try:
+            tz = ZoneInfo("Europe/Kyiv")
+        except ZoneInfoNotFoundError:
+            tz = None  # Фоллбэк на локальное время ОС (удобно для Windows)
+
+        while True:
+            now = datetime.now(tz) if tz else datetime.now()
+            # Вычисляем ближайшую полночь (00:00:00 следующего дня)
+            next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            sleep_seconds = (next_midnight - now).total_seconds()
+            time.sleep(max(1, sleep_seconds))
+
+            # Защита от одновременного запуска в нескольких воркерах Gunicorn
+            today_str = (datetime.now(tz) if tz else datetime.now()).strftime("%Y-%m-%d")
+            lock_file = "sync_crm.lock"
+            try:
+                if os.path.exists(lock_file):
+                    with open(lock_file, "r") as f:
+                        if f.read().strip() == today_str:
+                            continue
+                with open(lock_file, "w") as f:
+                    f.write(today_str)
+
+                print(f"[AutoSync {today_str} 00:00] Запуск плановой синхронизации с KeepinCRM...")
+                result = run_keepincrm_sync()
+                print(f"[AutoSync] Результат: {result}")
+            except Exception as e:
+                print(f"[AutoSync] Ошибка фоновой задачи: {e}")
+
+    t = threading.Thread(target=scheduler_loop, daemon=True)
+    t.start()
+
+start_midnight_sync_scheduler()
+
 
 if __name__ == '__main__':
     print("Сервер запущен. Админка: http://127.0.0.1:5000/admin")
