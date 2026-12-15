@@ -2805,3 +2805,262 @@ document.addEventListener('keydown', (e) => {
         }
     }
 }, true);
+
+// ==========================================
+// === УПРАВЛЕНИЕ ЧАТАМИ В АДМИНКЕ ===
+// ==========================================
+const AdminChats = {
+    lang: 'ru',
+    filter: 'open',
+    activeTicketId: null,
+    lastKnownUnread: null,
+    pollTimer: null,
+
+    playNotificationSound: function() {
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
+            gain.gain.setValueAtTime(0.15, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.35);
+        } catch (e) {}
+    },
+
+    escapeHtml: function(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    },
+
+    init: function(lang) {
+        this.lang = lang || 'ru';
+        this.loadTickets();
+    },
+
+    setFilter: function(status) {
+        this.filter = status;
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        const map = { open: 'filterOpen', closed: 'filterClosed', all: 'filterAll' };
+        document.getElementById(map[status])?.classList.add('active');
+        this.loadTickets();
+    },
+
+    updateBadge: function(totalUnread) {
+        const badge = document.getElementById('sidebarChatBadge');
+        if (badge) {
+            if (totalUnread > 0) {
+                badge.textContent = totalUnread;
+                badge.style.display = 'inline-block';
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+        if (this.lastKnownUnread !== null && totalUnread > this.lastKnownUnread) {
+            this.playNotificationSound();
+        }
+        this.lastKnownUnread = totalUnread;
+    },
+
+    loadTickets: async function() {
+        try {
+            const res = await fetch(`/api/admin/chats?status=${this.filter}`);
+            const data = await res.json();
+            if (!data.success) return;
+
+            this.updateBadge(data.total_unread || 0);
+
+            const container = document.getElementById('ticketsList');
+            if (!container) return;
+
+            const isUA = this.lang === 'ua';
+            if (!data.tickets.length) {
+                container.innerHTML = `<div style="padding:24px; text-align:center; color:#94a3b8; font-size:14px;">${isUA ? 'Діалогів немає' : 'Диалогов нет'}</div>`;
+                return;
+            }
+
+            container.innerHTML = data.tickets.map(t => {
+                const isActive = t.id === this.activeTicketId;
+                const badge = t.unread_admin > 0 ? `<span class="ticket-badge">${t.unread_admin}</span>` : '';
+                const clientLabel = t.user_name ? this.escapeHtml(t.user_name) : (isUA ? `Гість #${t.id}` : `Гость #${t.id}`);
+                const aiTag = t.ai_paused ? (isUA ? '👤 Менеджер' : '👤 Менеджер') : '🤖 AI';
+                return `
+                    <div class="ticket-item ${isActive ? 'active' : ''}" onclick="AdminChats.openTicket(${t.id})">
+                        <div class="ticket-top">
+                            <span class="ticket-title">${this.escapeHtml(t.subject)}</span>
+                            ${badge}
+                        </div>
+                        <div class="ticket-preview">${this.escapeHtml(t.last_message || '')}</div>
+                        <div class="ticket-meta">
+                            <span>${clientLabel} • ${aiTag}</span>
+                            <span>${(t.updated_at || '').slice(5, 16)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } catch (e) {
+            console.error('Ошибка загрузки чатов:', e);
+        }
+    },
+
+    openTicket: async function(ticketId) {
+        this.activeTicketId = ticketId;
+        await this.loadMessages(ticketId, true);
+        this.loadTickets();
+    },
+
+    loadMessages: async function(ticketId, scrollBottom = false) {
+        try {
+            const res = await fetch(`/api/admin/chats/${ticketId}/messages`);
+            const data = await res.json();
+            if (!data.success) return;
+
+            const pane = document.getElementById('dialogPane');
+            if (!pane) return;
+
+            const t = data.ticket;
+            const isUA = this.lang === 'ua';
+            const clientName = t.user_name ? this.escapeHtml(t.user_name) : (isUA ? `Гість #${t.id}` : `Гость #${t.id}`);
+
+            const aiBtnText = t.ai_paused
+                ? (isUA ? '🤖 Увімкнути ШІ' : '🤖 Включить ИИ')
+                : (isUA ? '⏸ Пауза ШІ' : '⏸ Пауза ИИ');
+            const aiBtnClass = t.ai_paused ? 'ai-off' : 'ai-on';
+
+            const statusBtnText = t.status === 'open'
+                ? (isUA ? '✓ Закрити тікет' : '✓ Закрыть тикет')
+                : (isUA ? '↺ Відкрити знову' : '↺ Открыть снова');
+
+            const msgsHtml = data.messages.map(m => {
+                let cls = 'msg-user';
+                let senderLabel = clientName;
+                if (m.sender === 'ai') {
+                    cls = 'msg-ai';
+                    senderLabel = '🤖 Gemini AI';
+                } else if (m.sender === 'admin') {
+                    cls = 'msg-admin';
+                    senderLabel = isUA ? 'Менеджер' : 'Менеджер';
+                }
+                return `
+                    <div class="msg-bubble ${cls}">
+                        <div>${this.escapeHtml(m.text)}</div>
+                        <span class="msg-meta">${senderLabel} • ${(m.created_at || '').slice(11, 16)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            const existingInput = document.getElementById('adminReplyInput');
+            const draftText = (existingInput && existingInput.dataset.ticketId == ticketId) ? existingInput.value : '';
+
+            pane.innerHTML = `
+                <div class="dialog-header">
+                    <div class="dialog-info">
+                        <h3>${this.escapeHtml(t.subject)}</h3>
+                        <span>${clientName} • ID #${t.id} • ${t.lang.toUpperCase()}</span>
+                    </div>
+                    <div class="dialog-actions">
+                        <button class="btn-sm ${aiBtnClass}" onclick="AdminChats.toggleAI(${t.id}, ${t.ai_paused ? 0 : 1})">${aiBtnText}</button>
+                        <button class="btn-sm danger" onclick="AdminChats.toggleStatus(${t.id}, '${t.status === 'open' ? 'closed' : 'open'}')">${statusBtnText}</button>
+                    </div>
+                </div>
+                <div class="messages-area" id="adminMessagesArea">
+                    ${msgsHtml || `<div class="empty-state">${isUA ? 'Повідомлень ще немає' : 'Сообщений пока нет'}</div>`}
+                </div>
+                <div class="reply-box">
+                    <textarea id="adminReplyInput" data-ticket-id="${t.id}" placeholder="${isUA ? 'Напишіть відповідь клієнту (Enter — відправити)...' : 'Напишите ответ клиенту (Enter — отправить)...'}" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); AdminChats.sendReply(${t.id});}">${this.escapeHtml(draftText)}</textarea>
+                    <button class="btn-send" onclick="AdminChats.sendReply(${t.id})">${isUA ? 'Надіслати' : 'Отправить'}</button>
+                </div>
+            `;
+
+            const area = document.getElementById('adminMessagesArea');
+            if (area && scrollBottom) {
+                area.scrollTop = area.scrollHeight;
+            }
+        } catch (e) {
+            console.error('Ошибка загрузки сообщений:', e);
+        }
+    },
+
+    sendReply: async function(ticketId) {
+        const input = document.getElementById('adminReplyInput');
+        if (!input) return;
+        const text = input.value.trim();
+        if (!text) return;
+
+        input.value = '';
+        try {
+            const res = await fetch(`/api/admin/chats/${ticketId}/reply`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text })
+            });
+            const data = await res.json();
+            if (data.success) {
+                await this.loadMessages(ticketId, true);
+                this.loadTickets();
+            }
+        } catch (e) {
+            console.error('Ошибка отправки ответа:', e);
+        }
+    },
+
+    toggleAI: async function(ticketId, pauseVal) {
+        try {
+            await fetch(`/api/admin/chats/${ticketId}/toggle_ai`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ai_paused: pauseVal })
+            });
+            await this.loadMessages(ticketId, false);
+            this.loadTickets();
+        } catch (e) {}
+    },
+
+    toggleStatus: async function(ticketId, newStatus) {
+        try {
+            await fetch(`/api/admin/chats/${ticketId}/status`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: newStatus })
+            });
+            await this.loadMessages(ticketId, false);
+            this.loadTickets();
+        } catch (e) {}
+    }
+};
+
+// Фоновый опрос непрочитанных сообщений на любой странице админки (раз в 5 секунд)
+document.addEventListener('DOMContentLoaded', () => {
+    const isAdminPage = window.location.pathname.startsWith('/admin/') && !window.location.pathname.includes('/login');
+    if (!isAdminPage) return;
+
+    const pollAdminChats = async () => {
+        if (document.getElementById('ticketsList')) {
+            await AdminChats.loadTickets();
+            if (AdminChats.activeTicketId) {
+                const area = document.getElementById('adminMessagesArea');
+                const wasNearBottom = area ? (area.scrollHeight - area.scrollTop - area.clientHeight < 60) : true;
+                await AdminChats.loadMessages(AdminChats.activeTicketId, wasNearBottom);
+            }
+        } else {
+            try {
+                const res = await fetch('/api/admin/chats?status=open');
+                const data = await res.json();
+                if (data.success) AdminChats.updateBadge(data.total_unread || 0);
+            } catch (e) {}
+        }
+    };
+
+    pollAdminChats();
+    AdminChats.pollTimer = setInterval(pollAdminChats, 5000);
+});

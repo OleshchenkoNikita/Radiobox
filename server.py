@@ -157,6 +157,18 @@ def cleanup_deleted_products():
             conn.commit()
     except: pass
 
+def cleanup_old_chats():
+    """Автоматически удаляет тикеты чата и их сообщения старше 60 дней"""
+    try:
+        with sqlite3.connect(DB_NAME) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            cutoff = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute("DELETE FROM chat_messages WHERE ticket_id IN (SELECT id FROM chat_tickets WHERE updated_at < ?)", (cutoff,))
+            conn.execute("DELETE FROM chat_tickets WHERE updated_at < ?", (cutoff,))
+            conn.commit()
+    except:
+        pass
+
 def init_db():
     make_daily_backup()
 
@@ -258,14 +270,43 @@ def init_db():
 
         # 10. Сопутствующие товары (связь многие-ко-многим)
         cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS product_related (
-                        product_id INTEGER NOT NULL,
-                        related_id INTEGER NOT NULL,
-                        PRIMARY KEY (product_id, related_id),
-                        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-                        FOREIGN KEY (related_id) REFERENCES products(id) ON DELETE CASCADE
-                    )
-                ''')
+                            CREATE TABLE IF NOT EXISTS product_related (
+                                product_id INTEGER NOT NULL,
+                                related_id INTEGER NOT NULL,
+                                PRIMARY KEY (product_id, related_id),
+                                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+                                FOREIGN KEY (related_id) REFERENCES products(id) ON DELETE CASCADE
+                            )
+                        ''')
+
+        # 11. ЧАТ ПОДДЕРЖКИ: ТИКЕТЫ И СООБЩЕНИЯ
+        cursor.execute('''
+                            CREATE TABLE IF NOT EXISTS chat_tickets (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                visitor_token TEXT NOT NULL,
+                                user_id INTEGER,
+                                user_name TEXT DEFAULT '',
+                                lang TEXT DEFAULT 'ru',
+                                subject TEXT DEFAULT '',
+                                status TEXT DEFAULT 'open',
+                                ai_paused INTEGER DEFAULT 0,
+                                unread_user INTEGER DEFAULT 0,
+                                unread_admin INTEGER DEFAULT 0,
+                                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                            )
+                        ''')
+
+        cursor.execute('''
+                            CREATE TABLE IF NOT EXISTS chat_messages (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                ticket_id INTEGER NOT NULL,
+                                sender TEXT NOT NULL, -- 'user', 'ai', 'admin'
+                                text TEXT NOT NULL,
+                                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                                FOREIGN KEY (ticket_id) REFERENCES chat_tickets(id) ON DELETE CASCADE
+                            )
+                        ''')
 
         # Заполним дефолтными, если пусто
         default_settings = {
@@ -429,6 +470,7 @@ def init_db():
                 conn.commit()
 
         cleanup_deleted_products()  # Запуск очистки при старте
+        cleanup_old_chats() # Удаление тикетов чата старше 60 дней
         conn.commit()
 
 
@@ -3839,6 +3881,643 @@ def start_midnight_sync_scheduler():
 
 start_midnight_sync_scheduler()
 
+# ==========================================
+# === СИСТЕМА ЧАТОВ ПОДДЕРЖКИ (ТИКЕТЫ) ===
+# ==========================================
+
+@app.route('/admin/<lang>/chats')
+@role_required('manager', 'superadmin')
+def admin_chats_page(lang):
+    if lang not in ['ru', 'ua']:
+        return redirect('/admin/ru/chats')
+    return send_from_directory(f'admin/{lang}', 'chats.html')
+
+
+def _stem_search_word(word):
+    """Грубый стемминг RU/UA/EN для поиска по корню слова в SQLite LIKE"""
+    if len(word) <= 4:
+        return word
+    if len(word) >= 7:
+        return word[:-2]
+    return word[:-1]
+
+
+def build_chat_catalog_context(query_text, lang='ru'):
+    """Ищет до 15 подходящих товаров в БД для контекста ИИ-консультанта"""
+    site_url = (get_setting('site_url') or 'https://radio-box.com.ua').rstrip('/')
+    words = [w.lower() for w in re.findall(r'[а-яА-ЯёЁіІїЇєЄa-zA-Z0-9-]{3,}', query_text or '')]
+    stop_words = {
+        'привет', 'здравствуйте', 'добрый', 'день', 'подскажите', 'скажите', 'есть', 'купить',
+        'цена', 'сколько', 'стоит', 'нужен', 'нужна', 'нужны', 'доброго', 'дня', 'підкажіть',
+        'скільки', 'коштує', 'потрібен', 'потрібна', 'потрібні', 'какие', 'какой', 'який', 'які',
+        'наличии', 'наявності', 'вас', 'меня', 'мені', 'для', 'или', 'або'
+    }
+    raw_keywords = list(dict.fromkeys(w for w in words if w not in stop_words))[:6]
+    keywords = list(dict.fromkeys(_stem_search_word(w) for w in raw_keywords))
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.create_function("LOWER", 1, lambda s: s.lower() if s else s)
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+
+        rows = []
+        if keywords:
+            conditions = []
+            params = []
+            for kw in keywords:
+                fixed = _stem_search_word(fix_layout(kw).lower())
+                conditions.append("""(
+                    LOWER(p.title_ru) LIKE ? OR LOWER(p.title_ua) LIKE ? OR LOWER(p.sku) LIKE ? OR
+                    LOWER(p.title_ru) LIKE ? OR LOWER(p.title_ua) LIKE ? OR
+                    LOWER(COALESCE(c.title_ru, '')) LIKE ? OR LOWER(COALESCE(c.title_ua, '')) LIKE ?
+                )""")
+                params.extend([f"%{kw}%", f"%{kw}%", f"%{kw}%", f"%{fixed}%", f"%{fixed}%", f"%{kw}%", f"%{kw}%"])
+
+            # Считаем релевантность по числу совпавших ключевых слов
+            score_expr = " + ".join(
+                [f"(CASE WHEN LOWER(p.title_ru) LIKE ? OR LOWER(p.title_ua) LIKE ? THEN 2 ELSE 0 END)" for _ in keywords]
+            )
+            score_params = []
+            for kw in keywords:
+                score_params.extend([f"%{kw}%", f"%{kw}%"])
+
+            sql = f"""
+                SELECT p.id, p.sku, p.title_ru, p.title_ua, p.price, p.in_stock, p.qty_stock, p.unit_type
+                FROM products p
+                LEFT JOIN categories c ON p.category = c.slug
+                WHERE p.is_visible = 1 AND p.deleted_at IS NULL AND ({' OR '.join(conditions)})
+                ORDER BY ({score_expr}) DESC, p.in_stock DESC, p.position ASC
+                LIMIT 15
+            """
+            rows = cur.execute(sql, score_params + params).fetchall()
+
+        if not rows:
+            rows = cur.execute("""
+                SELECT id, sku, title_ru, title_ua, price, in_stock, qty_stock, unit_type
+                FROM products
+                WHERE is_visible = 1 AND deleted_at IS NULL AND in_stock = 1
+                ORDER BY on_index DESC, position ASC
+                LIMIT 10
+            """).fetchall()
+
+    if not rows:
+        return "Каталог временно пуст."
+
+    lines = []
+    for r in rows:
+        title = r['title_ua'] if lang == 'ua' else r['title_ru']
+        stock_str = f"В наличии ({r['qty_stock']} шт.)" if r['in_stock'] else "Нет в наличии"
+        link = f"{site_url}/{lang}/product.html?id={r['id']}"
+        lines.append(f"- {title} (Арт: {r['sku']}) | Цена: {r['price']} грн | {stock_str} | Ссылка: {link}")
+    return "\n".join(lines)
+
+GEMINI_MODELS_CACHE = {"models": [], "updated_at": 0}
+
+
+def get_available_gemini_models(api_key):
+    """Автоматически получает актуальные flash-модели из API Google (кэш на 24 часа)"""
+    now = time.time()
+    if GEMINI_MODELS_CACHE["models"] and (now - GEMINI_MODELS_CACHE["updated_at"] < 86400):
+        return GEMINI_MODELS_CACHE["models"]
+
+    fallback_models = [
+        "gemini-flash-lite-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+    ]
+
+    try:
+        r = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
+            timeout=8,
+        )
+        if r.status_code == 200:
+            all_models = r.json().get("models", [])
+            valid = []
+            for m in all_models:
+                methods = m.get("supportedGenerationMethods") or []
+                name = (m.get("name") or "").replace("models/", "")
+                if (
+                    "generateContent" in methods
+                    and "flash" in name
+                    and not any(bad in name for bad in ("vision", "tts", "image", "audio", "live"))
+                ):
+                    valid.append(name)
+
+            # Приоритет легким flash-lite моделям и более свежим версиям по имени
+            valid.sort(key=lambda x: ("lite" in x, x), reverse=True)
+            if valid:
+                combined = list(dict.fromkeys(fallback_models[:1] + valid + fallback_models))
+                GEMINI_MODELS_CACHE["models"] = combined
+                GEMINI_MODELS_CACHE["updated_at"] = now
+                return combined
+    except Exception as e:
+        print(f"[Chat AI] Не удалось получить список моделей: {e}")
+
+    return fallback_models
+
+def is_handoff_trigger_text(text):
+    t = (text or "").lower()
+    return (
+        "передаю запрос менеджеру" in t
+        or "передаю диалог менеджеру" in t
+        or "передаю звернення менеджеру" in t
+        or "передаю діалог менеджеру" in t
+        or "передаю менеджеру" in t
+    )
+
+
+def get_handoff_fallback_message(lang='ru'):
+    if lang == 'ua':
+        return (
+            "Залиште, будь ласка, свої контактні дані та (якщо питання щодо замовлення) — номер вашого замовлення. "
+            "Коли менеджер звільниться — він зв'яжеться з вами."
+        )
+    return (
+        "Оставьте свои контактные данные и (если вопрос по заказу) - номер своего заказа. "
+        "Когда менеджер освободится - то он свяжется с вами."
+    )
+
+
+def finalize_handoff_in_db(ticket_id, lang='ru'):
+    """Фиксирует отключение ИИ, пишет fallback-сообщение и поднимает непрочитанное у админа"""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    fallback_text = get_handoff_fallback_message(lang)
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        ticket = conn.execute(
+            "SELECT id, ai_paused, unread_admin FROM chat_tickets WHERE id = ?",
+            (ticket_id,)
+        ).fetchone()
+        if not ticket:
+            return False
+
+        # Защита от повторной вставки того же fallback-сообщения
+        existing = conn.execute(
+            "SELECT id FROM chat_messages WHERE ticket_id = ? AND sender = 'ai' AND text = ? ORDER BY id DESC LIMIT 1",
+            (ticket_id, fallback_text)
+        ).fetchone()
+
+        if not existing:
+            conn.execute('''
+                INSERT INTO chat_messages (ticket_id, sender, text, created_at)
+                VALUES (?, 'ai', ?, ?)
+            ''', (ticket_id, fallback_text, now_str))
+
+        new_unread_admin = max(int(ticket['unread_admin'] or 0), 1) if not existing else int(ticket['unread_admin'] or 0)
+
+        conn.execute('''
+            UPDATE chat_tickets
+            SET status = 'open',
+                ai_paused = 1,
+                unread_admin = ?,
+                unread_user = unread_user + ?,
+                updated_at = ?
+            WHERE id = ?
+        ''', (new_unread_admin, 0 if existing else 1, now_str, ticket_id))
+        conn.commit()
+
+    return True
+
+
+def process_pending_handoffs(ticket_id=None, wait_seconds=60):
+    """Проверяет тикеты с триггерным сообщением ИИ, по которым прошла минута без ответа менеджера"""
+    cutoff_dt = datetime.now() - timedelta(seconds=wait_seconds)
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        if ticket_id:
+            tickets = conn.execute(
+                "SELECT id, lang, ai_paused FROM chat_tickets WHERE id = ? AND ai_paused = 0",
+                (ticket_id,)
+            ).fetchall()
+        else:
+            tickets = conn.execute(
+                "SELECT id, lang, ai_paused FROM chat_tickets WHERE status = 'open' AND ai_paused = 0"
+            ).fetchall()
+
+        for t in tickets:
+            tid = t['id']
+            lang = t['lang'] or 'ru'
+            msgs = conn.execute(
+                "SELECT id, sender, text, created_at FROM chat_messages WHERE ticket_id = ? ORDER BY id DESC LIMIT 20",
+                (tid,)
+            ).fetchall()
+            if not msgs:
+                continue
+
+            # Ищем последнее триггерное сообщение ИИ
+            trigger_msg = None
+            trigger_idx = None
+            for idx, m in enumerate(msgs):
+                if m['sender'] == 'ai' and is_handoff_trigger_text(m['text']):
+                    trigger_msg = m
+                    trigger_idx = idx
+                    break
+
+            if not trigger_msg:
+                continue
+
+            # Если после триггерного сообщения уже отвечал менеджер — таймер не срабатывает
+            # (в msgs порядок DESC от новых к старым, поэтому элементы с индексом < trigger_idx новее)
+            newer_msgs = msgs[:trigger_idx]
+            if any(m['sender'] == 'admin' for m in newer_msgs):
+                continue
+
+            try:
+                created_dt = datetime.strptime(trigger_msg['created_at'], "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                continue
+
+            if created_dt <= cutoff_dt:
+                finalize_handoff_in_db(tid, lang)
+
+
+def schedule_handoff_check(ticket_id, delay_seconds=61):
+    """Запускает отложенную серверную проверку через 61 сек независимо от открытой вкладки"""
+    def _worker():
+        time.sleep(delay_seconds)
+        try:
+            process_pending_handoffs(ticket_id=ticket_id, wait_seconds=60)
+        except Exception as e:
+            print(f"[Chat Handoff] Ошибка отложенной проверки тикета {ticket_id}: {e}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def generate_gemini_chat_reply(ticket_id, latest_user_text, lang='ru'):
+    api_key = (get_setting('gemini_api_key') or os.getenv('GEMINI_API_KEY') or '').strip()
+    if not api_key:
+        print("[Chat AI] GEMINI_API_KEY не задан ни в настройках админки, ни в .env")
+        return None
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        msgs = conn.execute(
+            "SELECT sender, text FROM chat_messages WHERE ticket_id = ? ORDER BY id DESC LIMIT 12",
+            (ticket_id,)
+        ).fetchall()
+    msgs = list(reversed(msgs))
+
+    recent_user_queries = " ".join(m['text'] for m in msgs if m['sender'] == 'user')
+    search_query_for_catalog = f"{recent_user_queries} {latest_user_text}".strip()
+    catalog_ctx = build_chat_catalog_context(search_query_for_catalog, lang)
+
+    system_prompt = (
+        f"Ты — вежливый и компетентный онлайн-консультант интернет-магазина радиодеталей, "
+        f"паяльного оборудования и измерительных приборов RadioBox (radio-box.com.ua, г. Шостка). "
+        f"Отвечай строго на {'украинском' if lang == 'ua' else 'русском'} языке, кратко и по делу.\n"
+        f"График обработки заказов: Пн-Пт 09:00-18:00, Сб-Вс 10:00-15:00. "
+        f"Доставка: Новая Почта, Укрпочта, Meest, самовывоз в г. Шостка (ул. Свободы, 24). "
+        f"Оплата: онлайн картой (LiqPay), наложенный платёж, на счёт ФОП / безнал. "
+        f"Контакты менеджера: +38 (093) 072-88-87, +38 (050) 175-57-18, info@radio-box.com.ua.\n"
+        f"Никогда не выдумывай товары, цены или наличие — опирайся ТОЛЬКО на список найденных товаров ниже. "
+        f"Если подходящий товар есть в списке, укажи его название, цену и прямую ссылку. "
+        f"ВАЖНО: выводи ссылки ТОЛЬКО в виде чистого URL (например: https://radio-box.com.ua/ua/product.html?id=123), "
+        f"НИКОГДА не оборачивай ссылки в Markdown-разметку [текст](ссылка) и не ставь скобки вплотную к URL. "
+        f"Если нужного товара нет или вопрос требует уточнения статуса конкретного заказа/возврата, "
+        f"вежливо сообщи, что передаёшь диалог менеджеру — обязательно начни фразу со слов "
+        f"\"{'Передаю звернення менеджеру' if lang == 'ua' else 'Передаю запрос менеджеру'}\".\n\n"
+        f"Найденные товары из каталога RadioBox:\n{catalog_ctx}"
+    )
+
+    contents = []
+    for m in msgs:
+        role = "model" if m['sender'] in ('ai', 'admin') else "user"
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"][0]["text"] += "\n" + m['text']
+        else:
+            contents.append({"role": role, "parts": [{"text": m['text']}]})
+
+    if not contents:
+        contents = [{"role": "user", "parts": [{"text": latest_user_text}]}]
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": contents,
+        "generationConfig": {
+            "temperature": 0.4,
+            "maxOutputTokens": 700
+        }
+    }
+
+    candidate_models = get_available_gemini_models(api_key)
+
+    for model_name in candidate_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        try:
+            resp = requests.post(url, json=payload, timeout=20)
+            if resp.status_code == 404:
+                GEMINI_MODELS_CACHE["updated_at"] = 0
+                continue
+            if resp.status_code != 200:
+                print(f"[Chat AI] Модель {model_name} вернула {resp.status_code}: {resp.text}")
+                continue
+
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                continue
+            parts = candidates[0].get("content", {}).get("parts") or []
+            reply_text = "".join(p.get("text", "") for p in parts).strip()
+            if reply_text:
+                reply_text = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'\1: \2', reply_text)
+                return reply_text
+        except Exception as e:
+            print(f"[Chat AI] Исключение на модели {model_name}: {e}")
+            continue
+
+    return None
+
+
+# --- ПУБЛИЧНЫЙ API ПОКУПАТЕЛЯ ---
+
+@app.route('/api/chat/tickets', methods=['GET'])
+@limiter.exempt
+def public_get_chat_tickets():
+    visitor_token = request.args.get('token', '').strip()
+    if not visitor_token:
+        return jsonify({"success": True, "tickets": [], "total_unread": 0})
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute('''
+            SELECT t.*,
+                   (SELECT text FROM chat_messages WHERE ticket_id = t.id ORDER BY id DESC LIMIT 1) as last_message
+            FROM chat_tickets t
+            WHERE t.visitor_token = ?
+            ORDER BY t.updated_at DESC
+        ''', (visitor_token,)).fetchall()
+
+        tickets = [dict(r) for r in rows]
+        total_unread = sum(t.get('unread_user', 0) for t in tickets)
+
+    return jsonify({"success": True, "tickets": tickets, "total_unread": total_unread})
+
+
+@app.route('/api/chat/tickets', methods=['POST'])
+@limiter.limit("10 per minute")
+def public_create_chat_ticket():
+    data = request.json or {}
+    visitor_token = str(data.get('token', '')).strip()[:64]
+    lang = data.get('lang', 'ru') if data.get('lang') in ('ru', 'ua') else 'ru'
+    first_message = str(data.get('message', '')).strip()[:2000]
+
+    if not visitor_token:
+        return jsonify({"success": False, "error": "Missing token"}), 400
+
+    user_id = session.get('user_id')
+    user_name = ''
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    default_subject = "Новый диалог" if lang == 'ru' else "Новий діалог"
+    subject = (first_message[:55] + '...') if len(first_message) > 55 else (first_message or default_subject)
+
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.cursor()
+        if user_id:
+            cursor.execute("SELECT name, surname, email FROM users WHERE id = ?", (user_id,))
+            u_row = cursor.fetchone()
+            if u_row:
+                user_name = f"{u_row[0] or ''} {u_row[1] or ''}".strip()
+                if not user_name and u_row[2]:
+                    user_name = u_row[2].split('@')[0]
+
+        cursor.execute('''
+                INSERT INTO chat_tickets (visitor_token, user_id, user_name, lang, subject, status, ai_paused, unread_user, unread_admin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'open', 0, 0, ?, ?, ?)
+            ''', (visitor_token, user_id, user_name, lang, subject, 1 if first_message else 0, now_str, now_str))
+        ticket_id = cursor.lastrowid
+
+        if first_message:
+            cursor.execute('''
+                        INSERT INTO chat_messages (ticket_id, sender, text, created_at)
+                        VALUES (?, 'user', ?, ?)
+                    ''', (ticket_id, first_message, now_str))
+
+        conn.commit()
+
+        if first_message:
+            ai_reply = generate_gemini_chat_reply(ticket_id, first_message, lang)
+            if ai_reply:
+                ai_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                with sqlite3.connect(DB_NAME) as conn:
+                    conn.execute(
+                        "INSERT INTO chat_messages (ticket_id, sender, text, created_at) VALUES (?, 'ai', ?, ?)",
+                        (ticket_id, ai_reply, ai_now)
+                    )
+                    conn.execute(
+                        "UPDATE chat_tickets SET unread_user = unread_user + 1, updated_at = ? WHERE id = ?",
+                        (ai_now, ticket_id)
+                    )
+                    conn.commit()
+
+                if is_handoff_trigger_text(ai_reply):
+                    schedule_handoff_check(ticket_id, delay_seconds=61)
+
+        return jsonify({'success': True, 'ticket_id': ticket_id})
+
+@app.route('/api/chat/tickets/<int:ticket_id>/messages', methods=['GET'])
+@limiter.exempt
+def public_get_chat_messages(ticket_id):
+    process_pending_handoffs(ticket_id=ticket_id, wait_seconds=60)
+    visitor_token = request.args.get('token', '').strip()
+    mark_read = request.args.get('mark_read', '1') == '1'
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        ticket = conn.execute("SELECT * FROM chat_tickets WHERE id = ? AND visitor_token = ?", (ticket_id, visitor_token)).fetchone()
+        if not ticket:
+            return jsonify({"success": False, "error": "Ticket not found"}), 404
+
+        if mark_read and ticket['unread_user'] > 0:
+            conn.execute("UPDATE chat_tickets SET unread_user = 0 WHERE id = ?", (ticket_id,))
+            conn.commit()
+
+        msgs = conn.execute("SELECT * FROM chat_messages WHERE ticket_id = ? ORDER BY id ASC", (ticket_id,)).fetchall()
+
+    return jsonify({
+        "success": True,
+        "ticket": dict(ticket),
+        "messages": [dict(m) for m in msgs]
+    })
+
+
+@app.route('/api/chat/tickets/<int:ticket_id>/messages', methods=['POST'])
+@limiter.limit("20 per minute")
+def public_send_chat_message(ticket_id):
+    data = request.json or {}
+    visitor_token = str(data.get('token', '')).strip()
+    text = str(data.get('message', '')).strip()[:2000]
+
+    if not text:
+        return jsonify({"success": False, "error": "Empty message"}), 400
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        ticket = conn.execute("SELECT * FROM chat_tickets WHERE id = ? AND visitor_token = ?", (ticket_id, visitor_token)).fetchone()
+        if not ticket:
+            return jsonify({"success": False, "error": "Ticket not found"}), 404
+
+        # Если тикет был дефолтным без темы — ставим первое сообщение как тему
+        new_subject = ticket['subject']
+        if new_subject in ("Новый диалог", "Новий діалог", ""):
+            new_subject = (text[:55] + '...') if len(text) > 55 else text
+
+        conn.execute('''
+            INSERT INTO chat_messages (ticket_id, sender, text, created_at)
+            VALUES (?, 'user', ?, ?)
+        ''', (ticket_id, text, now_str))
+
+        conn.execute('''
+                    UPDATE chat_tickets
+                    SET status = 'open',
+                        subject = ?,
+                        unread_admin = unread_admin + 1,
+                        updated_at = ?
+                    WHERE id = ?
+                ''', (new_subject, now_str, ticket_id))
+        conn.commit()
+        ai_paused = ticket['ai_paused']
+        ticket_lang = ticket['lang'] or 'ru'
+
+    if not ai_paused:
+        ai_reply = generate_gemini_chat_reply(ticket_id, text, ticket_lang)
+        if ai_reply:
+            ai_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with sqlite3.connect(DB_NAME) as conn:
+                conn.execute('''
+                            INSERT INTO chat_messages (ticket_id, sender, text, created_at)
+                            VALUES (?, 'ai', ?, ?)
+                        ''', (ticket_id, ai_reply, ai_now))
+                conn.execute('''
+                            UPDATE chat_tickets
+                            SET unread_user = unread_user + 1, updated_at = ?
+                            WHERE id = ?
+                        ''', (ai_now, ticket_id))
+                conn.commit()
+
+    return jsonify({"success": True})
+
+
+# --- API АДМИНКИ ДЛЯ УПРАВЛЕНИЯ ЧАТАМИ ---
+
+@app.route('/api/admin/chats', methods=['GET'])
+@role_required('manager', 'superadmin')
+@limiter.exempt
+def admin_get_chats():
+    status_filter = request.args.get('status', 'open')
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        if status_filter == 'all':
+            rows = conn.execute('''
+                SELECT t.*,
+                       (SELECT text FROM chat_messages WHERE ticket_id = t.id ORDER BY id DESC LIMIT 1) as last_message
+                FROM chat_tickets t
+                ORDER BY t.updated_at DESC
+            ''').fetchall()
+        else:
+            rows = conn.execute('''
+                SELECT t.*,
+                       (SELECT text FROM chat_messages WHERE ticket_id = t.id ORDER BY id DESC LIMIT 1) as last_message
+                FROM chat_tickets t
+                WHERE t.status = ?
+                ORDER BY t.updated_at DESC
+            ''', (status_filter,)).fetchall()
+
+        tickets = [dict(r) for r in rows]
+        total_unread = conn.execute("SELECT COALESCE(SUM(unread_admin), 0) FROM chat_tickets WHERE status = 'open'").fetchone()[0]
+
+    return jsonify({"success": True, "tickets": tickets, "total_unread": total_unread})
+
+
+@app.route('/api/admin/chats/<int:ticket_id>/messages', methods=['GET'])
+@role_required('manager', 'superadmin')
+@limiter.exempt
+def admin_get_chat_messages(ticket_id):
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.row_factory = sqlite3.Row
+        ticket = conn.execute("SELECT * FROM chat_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket:
+            return jsonify({"success": False, "error": "Ticket not found"}), 404
+
+        if ticket['unread_admin'] > 0:
+            conn.execute("UPDATE chat_tickets SET unread_admin = 0 WHERE id = ?", (ticket_id,))
+            conn.commit()
+
+        msgs = conn.execute("SELECT * FROM chat_messages WHERE ticket_id = ? ORDER BY id ASC", (ticket_id,)).fetchall()
+
+    return jsonify({
+        "success": True,
+        "ticket": dict(ticket),
+        "messages": [dict(m) for m in msgs]
+    })
+
+
+@app.route('/api/admin/chats/<int:ticket_id>/reply', methods=['POST'])
+@role_required('manager', 'superadmin')
+def admin_reply_chat(ticket_id):
+    data = request.json or {}
+    text = str(data.get('message', '')).strip()[:4000]
+    if not text:
+        return jsonify({"success": False, "error": "Empty message"}), 400
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    with sqlite3.connect(DB_NAME) as conn:
+        ticket = conn.execute("SELECT id FROM chat_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket:
+            return jsonify({"success": False, "error": "Ticket not found"}), 404
+
+        conn.execute('''
+            INSERT INTO chat_messages (ticket_id, sender, text, created_at)
+            VALUES (?, 'admin', ?, ?)
+        ''', (ticket_id, text, now_str))
+
+        # Когда админ отвечает вручную, ставим ai_paused = 1, чтобы бот не мешал диалогу
+        conn.execute('''
+            UPDATE chat_tickets
+            SET status = 'open',
+                ai_paused = 1,
+                unread_admin = 0,
+                unread_user = unread_user + 1,
+                updated_at = ?
+            WHERE id = ?
+        ''', (now_str, ticket_id))
+        conn.commit()
+
+    return jsonify({"success": True})
+
+
+@app.route('/api/admin/chats/<int:ticket_id>/toggle_ai', methods=['POST'])
+@role_required('manager', 'superadmin')
+def admin_toggle_chat_ai(ticket_id):
+    data = request.json or {}
+    ai_paused = 1 if data.get('ai_paused') else 0
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.execute("UPDATE chat_tickets SET ai_paused = ? WHERE id = ?", (ai_paused, ticket_id))
+        conn.commit()
+    return jsonify({"success": True, "ai_paused": ai_paused})
+
+
+@app.route('/api/admin/chats/<int:ticket_id>/status', methods=['POST'])
+@role_required('manager', 'superadmin')
+def admin_update_chat_status(ticket_id):
+    data = request.json or {}
+    status = data.get('status')
+    if status not in ('open', 'closed'):
+        return jsonify({"success": False, "error": "Invalid status"}), 400
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.execute("UPDATE chat_tickets SET status = ? WHERE id = ?", (status, ticket_id))
+        conn.commit()
+    return jsonify({"success": True})
+
+
+init_db()
 
 if __name__ == '__main__':
     print("Сервер запущен. Админка: http://127.0.0.1:5000/admin")

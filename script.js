@@ -3108,3 +3108,532 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 });
+
+// ==========================================
+// === КЛИЕНТСКИЙ ОНЛАЙН-ЧАТ RADIOBOX ===
+// ==========================================
+window.RBChat = {
+    initialized: false,
+    lang: 'ru',
+    isOpen: false,
+    view: 'dialog', // 'list' | 'dialog'
+    tickets: [],
+    activeTicketId: null,
+    lastKnownUnread: null,
+    isSending: false,
+    pollTimer: null,
+    handoffTimer: null,
+    handoffTimeoutMs: 60000,
+    disabledAiTickets: new Set(),
+    sentFallbackMessages: new Set(),
+    seenMessageIdsByTicket: {},
+
+    getHandoffStorageKey: function(prefix) {
+        return `rb_chat_${prefix}_${this.getSessionId()}`;
+    },
+
+    loadHandoffState: function() {
+        try {
+            const disabledRaw = JSON.parse(localStorage.getItem(this.getHandoffStorageKey('ai_off')) || '[]');
+            const fallbackRaw = JSON.parse(localStorage.getItem(this.getHandoffStorageKey('fb_sent')) || '[]');
+            this.disabledAiTickets = new Set(Array.isArray(disabledRaw) ? disabledRaw.map(String) : []);
+            this.sentFallbackMessages = new Set(Array.isArray(fallbackRaw) ? fallbackRaw.map(String) : []);
+        } catch (e) {
+            this.disabledAiTickets = new Set();
+            this.sentFallbackMessages = new Set();
+        }
+    },
+
+    saveHandoffState: function() {
+        try {
+            localStorage.setItem(this.getHandoffStorageKey('ai_off'), JSON.stringify([...this.disabledAiTickets]));
+            localStorage.setItem(this.getHandoffStorageKey('fb_sent'), JSON.stringify([...this.sentFallbackMessages]));
+        } catch (e) {}
+    },
+
+    isAiDisabledForTicket: function(ticketId) {
+        if (!ticketId) return false;
+        return this.disabledAiTickets.has(String(ticketId));
+    },
+
+    getHandoffFallbackText: function() {
+        if (this.lang === 'ua') {
+            return 'Залиште, будь ласка, свої контактні дані та (якщо питання щодо замовлення) — номер вашого замовлення. Коли менеджер звільниться, він зв’яжеться з вами.';
+        }
+        return 'Оставьте свои контактные данные и (если вопрос по заказу) - номер своего заказа. Когда менеджер освободиться - то он свяжется с вами.';
+    },
+
+    isHandoffTriggerMessage: function(msg) {
+        if (!msg || !msg.text) return false;
+        const txt = String(msg.text).toLowerCase();
+        return txt.includes('передаю запрос менеджеру') || txt.includes('передаю запит менеджеру');
+    },
+
+    isManagerMessage: function(msg) {
+        if (!msg) return false;
+        const sender = String(msg.sender || '').toLowerCase();
+        return sender === 'manager' || sender === 'admin' || sender === 'operator';
+    },
+
+    clearHandoffTimer: function() {
+        if (this.handoffTimer) {
+            clearTimeout(this.handoffTimer);
+            this.handoffTimer = null;
+        }
+    },
+
+    evaluateHandoffTimer: function(ticketId, messages) {
+        this.clearHandoffTimer();
+        if (!ticketId || !Array.isArray(messages) || messages.length === 0) return;
+
+        const tKey = String(ticketId);
+        let lastTriggerIdx = -1;
+        for (let i = messages.length - 1; i >= 0; i--) {
+            if (this.isHandoffTriggerMessage(messages[i])) {
+                lastTriggerIdx = i;
+                break;
+            }
+        }
+        if (lastTriggerIdx === -1) return;
+
+        const triggerMsg = messages[lastTriggerIdx];
+        const managerAnsweredAfter = messages.slice(lastTriggerIdx + 1).some(m => this.isManagerMessage(m));
+        if (managerAnsweredAfter) return;
+
+        const triggerKey = `${tKey}:${triggerMsg.id || triggerMsg.created_at || lastTriggerIdx}`;
+        if (this.sentFallbackMessages.has(triggerKey)) {
+            this.disabledAiTickets.add(tKey);
+            this.saveHandoffState();
+            return;
+        }
+
+        const createdMs = triggerMsg.created_at ? new Date(String(triggerMsg.created_at).replace(' ', 'T')).getTime() : Date.now();
+        const baseTime = Number.isFinite(createdMs) ? createdMs : Date.now();
+        const elapsed = Date.now() - baseTime;
+        const delay = Math.max(0, this.handoffTimeoutMs - elapsed);
+
+        this.handoffTimer = setTimeout(() => {
+            this.runHandoffFallback(tKey, triggerKey);
+        }, delay);
+    },
+
+    runHandoffFallback: async function(ticketId, triggerKey) {
+        if (this.sentFallbackMessages.has(triggerKey)) return;
+
+        this.sentFallbackMessages.add(triggerKey);
+        this.disabledAiTickets.add(String(ticketId));
+        this.saveHandoffState();
+
+        const fallbackText = this.getHandoffFallbackText();
+        const box = document.getElementById('rbChatMessages');
+        if (box && String(this.activeTicketId) === String(ticketId)) {
+            const nowTime = new Date().toTimeString().slice(0, 5);
+            box.insertAdjacentHTML('beforeend', `
+                <div class="rb-msg rb-msg-bot">
+                    <span class="rb-msg-author">RadioBox AI</span>
+                    <div>${this.formatMessageText(fallbackText)}</div>
+                    <span class="rb-msg-time">${nowTime}</span>
+                </div>
+            `);
+            box.scrollTop = box.scrollHeight;
+        }
+        this.playDing();
+    },
+
+    getSessionId: function() {
+        let sid = localStorage.getItem('rb_chat_session_id');
+        if (!sid) {
+            sid = 'rb_' + Date.now() + '_' + Math.random().toString(36).substring(2, 10);
+            localStorage.setItem('rb_chat_session_id', sid);
+        }
+        return sid;
+    },
+
+    playDing: function() {
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!this._audioCtx) {
+                this._audioCtx = new AudioCtx();
+            }
+            const ctx = this._audioCtx;
+            const runTone = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(784, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.14);
+                gain.gain.setValueAtTime(0.14, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.35);
+            };
+            if (ctx.state === 'suspended') {
+                ctx.resume().then(runTone).catch(() => {});
+            } else {
+                runTone();
+            }
+        } catch (e) {}
+    },
+
+    escapeHtml: function(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    },
+
+    formatMessageText: function(str) {
+        let safe = this.escapeHtml(str);
+        // Кликабельные ссылки, если ИИ или менеджер отправил URL товара
+        safe = safe.replace(/(https?:\/\/[^\s<]+?)(?=[)\],.!?;:]*(\s|<|$))/g, '<a href="$1" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">$1</a>');
+        return safe;
+    },
+
+    // Стало (внутри RBChat):
+    getLauncher: function() {
+        return document.getElementById('rbChatLauncher') || document.querySelector('#rbChatWidget .rb-chat-launcher');
+    },
+
+    getBadge: function() {
+        return document.getElementById('rbChatUnreadBadge') || document.querySelector('#rbChatWidget .rb-chat-unread-badge');
+    },
+
+    applyLocale: function() {
+        const isUA = this.lang === 'ua';
+        const launcher = this.getLauncher();
+        if (launcher) {
+            const label = isUA ? 'Відкрити AI-чат' : 'Открыть AI-чат';
+            launcher.setAttribute('aria-label', label);
+            launcher.setAttribute('title', label);
+        }
+
+        const backBtn = document.getElementById('rbChatBackBtn');
+        if (backBtn) {
+            const title = isUA ? 'До списку чатів' : 'К списку чатов';
+            backBtn.setAttribute('title', title);
+            backBtn.setAttribute('aria-label', title);
+        }
+
+        const controls = document.querySelectorAll('#rbChatWindow .rb-chat-header-controls .rb-chat-icon-btn');
+        if (controls[0]) {
+            const minTitle = isUA ? 'Згорнути' : 'Свернуть';
+            controls[0].setAttribute('title', minTitle);
+            controls[0].setAttribute('aria-label', minTitle);
+        }
+        if (controls[1]) {
+            const closeTitle = isUA ? 'Закрити' : 'Закрыть';
+            controls[1].setAttribute('title', closeTitle);
+            controls[1].setAttribute('aria-label', closeTitle);
+        }
+    },
+
+    init: function() {
+        const widget = document.getElementById('rbChatWidget');
+        if (!widget || this.initialized) return;
+        this.initialized = true;
+        this.lang = widget.dataset.lang || (window.location.pathname.includes('/ua/') ? 'ua' : 'ru');
+        this.loadHandoffState();
+        this.applyLocale();
+
+        this.syncTickets(false);
+        this.pollTimer = setInterval(() => {
+            this.syncTickets(true);
+            if (this.isOpen && this.view === 'dialog' && this.activeTicketId) {
+                this.loadMessages(this.activeTicketId, false);
+            }
+        }, 5000);
+    },
+
+    syncTickets: async function(allowSound) {
+        try {
+            const sid = this.getSessionId();
+            const res = await fetch(`/api/chat/tickets?token=${encodeURIComponent(sid)}`);
+            const data = await res.json();
+            if (!data.success) return;
+
+            this.tickets = data.tickets || [];
+            const totalUnread = data.total_unread || 0;
+
+            const badge = this.getBadge();
+            if (badge) {
+                if (totalUnread > 0 && !this.isOpen) {
+                    badge.textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+                    badge.style.display = 'flex';
+                } else {
+                    badge.textContent = '0';
+                    badge.style.display = 'none';
+                }
+            }
+
+            if (allowSound && this.lastKnownUnread !== null && totalUnread > this.lastKnownUnread && !this.isOpen) {
+                this.playDing();
+            }
+            this.lastKnownUnread = totalUnread;
+
+            if (this.isOpen && this.view === 'list') {
+                this.renderTicketsList();
+            }
+        } catch (e) {}
+    },
+
+    open: async function() {
+        const win = document.getElementById('rbChatWindow');
+        const launcher = this.getLauncher();
+        const badge = this.getBadge();
+        if (!win) return;
+
+        this.applyLocale();
+        this.isOpen = true;
+        this.lastKnownUnread = 0;
+        win.style.display = 'flex';
+        if (launcher) launcher.style.display = 'none';
+        if (badge) {
+            badge.textContent = '0';
+            badge.style.display = 'none';
+        }
+
+        await this.syncTickets(false);
+
+        if (this.activeTicketId) {
+            this.openDialog(this.activeTicketId);
+        } else if (this.tickets.length > 1) {
+            this.showList();
+        } else if (this.tickets.length === 1) {
+            this.openDialog(this.tickets[0].id);
+        } else {
+            this.startNewChat();
+        }
+    },
+
+    // Свернуть: прячет окно в кнопку, сохраняя текущий открытый тикет
+    minimize: function() {
+        const win = document.getElementById('rbChatWindow');
+        const launcher = this.getLauncher();
+        this.isOpen = false;
+        if (win) win.style.display = 'none';
+        if (launcher) launcher.style.display = 'inline-flex';
+    },
+
+    // Закрыть: закрывает окно и сбрасывает текущий выбранный диалог
+    close: function() {
+        this.activeTicketId = null;
+        this.lastKnownUnread = 0;
+        this.minimize();
+    },
+
+    showList: function() {
+        this.view = 'list';
+        this.activeTicketId = null;
+        document.getElementById('rbChatListView').style.display = 'flex';
+        document.getElementById('rbChatDialogView').style.display = 'none';
+        document.getElementById('rbChatBackBtn').style.display = 'none';
+        document.getElementById('rbChatHeaderTitle').textContent = this.lang === 'ua' ? 'Підтримка RadioBox' : 'Поддержка RadioBox';
+        this.renderTicketsList();
+    },
+
+    renderTicketsList: function() {
+        const box = document.getElementById('rbChatTicketsContainer');
+        if (!box) return;
+        const isUA = this.lang === 'ua';
+
+        if (!this.tickets.length) {
+            box.innerHTML = `<div style="padding:24px; text-align:center; color:#94a3b8; font-size:13px;">${isUA ? 'У вас ще немає звернень' : 'У вас пока нет обращений'}</div>`;
+            return;
+        }
+
+        box.innerHTML = this.tickets.map(t => {
+            const pill = t.unread_user > 0 ? `<span class="rb-chat-ticket-pill">${t.unread_user}</span>` : '';
+            const statusText = t.status === 'closed' ? (isUA ? ' (закрито)' : ' (закрыт)') : '';
+            return `
+                <div class="rb-chat-ticket-card" onclick="RBChat.openDialog(${t.id})">
+                    <div class="rb-chat-ticket-row">
+                        <span class="rb-chat-ticket-subj">${this.escapeHtml(t.subject)}${statusText}</span>
+                        ${pill}
+                    </div>
+                    <div class="rb-chat-ticket-last">${this.escapeHtml(t.last_message || '')}</div>
+                </div>
+            `;
+        }).join('');
+    },
+
+    startNewChat: function() {
+        this.view = 'dialog';
+        this.activeTicketId = null;
+        const isUA = this.lang === 'ua';
+
+        document.getElementById('rbChatListView').style.display = 'none';
+        document.getElementById('rbChatDialogView').style.display = 'flex';
+        document.getElementById('rbChatBackBtn').style.display = this.tickets.length > 0 ? 'inline-flex' : 'none';
+        document.getElementById('rbChatHeaderTitle').textContent = isUA ? 'Нове звернення' : 'Новое обращение';
+
+        const welcome = isUA
+            ? 'Вітаємо в RadioBox! 👋 Запитайте про наявність, підбір радіодеталей, приладів або статус замовлення — я одразу допоможу.'
+            : 'Здравствуйте! 👋 Спросите о наличии, подборе радиодеталей, приборов или статусе заказа — я сразу помогу.';
+
+        document.getElementById('rbChatMessages').innerHTML = `
+            <div class="rb-msg rb-msg-bot">
+                <span class="rb-msg-author">RadioBox AI</span>
+                <div>${welcome}</div>
+            </div>
+        `;
+        setTimeout(() => document.getElementById('rbChatInput')?.focus(), 50);
+    },
+
+    openDialog: async function(ticketId) {
+        this.view = 'dialog';
+        this.activeTicketId = ticketId;
+
+        document.getElementById('rbChatListView').style.display = 'none';
+        document.getElementById('rbChatDialogView').style.display = 'flex';
+        document.getElementById('rbChatBackBtn').style.display = 'inline-flex';
+
+        const ticket = this.tickets.find(t => t.id === ticketId);
+        if (ticket) {
+            document.getElementById('rbChatHeaderTitle').textContent = ticket.subject;
+        }
+
+        await this.loadMessages(ticketId, true);
+        this.syncTickets(false);
+    },
+
+    loadMessages: async function(ticketId, forceScroll = false) {
+        try {
+            const sid = this.getSessionId();
+            const res = await fetch(`/api/chat/tickets/${ticketId}/messages?token=${encodeURIComponent(sid)}&mark_read=${this.isOpen ? 1 : 0}`);
+            const data = await res.json();
+            if (!data.success) return;
+
+            const box = document.getElementById('rbChatMessages');
+            if (!box) return;
+
+            const wasAtBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 60;
+            const isUA = this.lang === 'ua';
+
+            const tKey = String(ticketId);
+            const prevSeen = this.seenMessageIdsByTicket[tKey];
+            const currentIds = new Set(
+                (data.messages || [])
+                    .map((m, i) => String(m.id ?? `${m.sender || ''}_${m.created_at || ''}_${i}`))
+            );
+
+            if (prevSeen) {
+                const hasNewIncoming = (data.messages || []).some((m, i) => {
+                    const key = String(m.id ?? `${m.sender || ''}_${m.created_at || ''}_${i}`);
+                    return !prevSeen.has(key) && String(m.sender || '').toLowerCase() !== 'user';
+                });
+                if (hasNewIncoming) {
+                    this.playDing();
+                }
+            }
+            this.seenMessageIdsByTicket[tKey] = currentIds;
+
+            box.innerHTML = data.messages.map(m => {
+                const isUser = m.sender === 'user';
+                const author = m.sender === 'ai' ? 'RadioBox AI' : (isUA ? 'Менеджер' : 'Менеджер');
+                return `
+                    <div class="rb-msg ${isUser ? 'rb-msg-user' : 'rb-msg-bot'}">
+                        ${!isUser ? `<span class="rb-msg-author">${author}</span>` : ''}
+                        <div>${this.formatMessageText(m.text)}</div>
+                        <span class="rb-msg-time">${(m.created_at || '').slice(11, 16)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            this.evaluateHandoffTimer(ticketId, data.messages);
+
+            if (forceScroll || wasAtBottom) {
+                box.scrollTop = box.scrollHeight;
+            }
+        } catch (e) {}
+    },
+
+    sendMessage: async function() {
+        if (this.isSending) return;
+        const input = document.getElementById('rbChatInput');
+        const sendBtn = document.getElementById('rbChatSendBtn');
+        const typing = document.getElementById('rbChatTyping');
+        if (!input) return;
+
+        const text = input.value.trim();
+        if (!text) return;
+
+        this.isSending = true;
+        input.value = '';
+        if (sendBtn) sendBtn.disabled = true;
+
+        // Мгновенно отрисовываем сообщение пользователя в окне
+        const box = document.getElementById('rbChatMessages');
+        if (box) {
+            box.insertAdjacentHTML('beforeend', `
+                <div class="rb-msg rb-msg-user">
+                    <div>${this.escapeHtml(text)}</div>
+                </div>
+            `);
+            box.scrollTop = box.scrollHeight;
+        }
+        if (typing) typing.style.display = 'block';
+
+        try {
+            const sid = this.getSessionId();
+            let targetTicketId = this.activeTicketId;
+
+            if (!targetTicketId) {
+                const createRes = await fetch('/api/chat/tickets', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        token: sid,
+                        message: text,
+                        lang: this.lang
+                    })
+                });
+                const createData = await createRes.json();
+                if (createData.success && createData.ticket_id) {
+                    targetTicketId = createData.ticket_id;
+                }
+            } else {
+                const aiDisabled = this.isAiDisabledForTicket(targetTicketId);
+                await fetch(`/api/chat/tickets/${targetTicketId}/messages`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        token: sid,
+                        message: text,
+                        disable_ai: aiDisabled
+                    })
+                });
+            }
+
+            if (targetTicketId) {
+                this.activeTicketId = targetTicketId;
+                document.getElementById('rbChatBackBtn').style.display = 'inline-flex';
+                await this.syncTickets(false);
+                const t = this.tickets.find(item => item.id === targetTicketId);
+                if (t) document.getElementById('rbChatHeaderTitle').textContent = t.subject;
+                await this.loadMessages(targetTicketId, true);
+            }
+        } catch (e) {
+            console.error('Ошибка отправки в чат:', e);
+        } finally {
+            this.isSending = false;
+            if (sendBtn) sendBtn.disabled = false;
+            if (typing) typing.style.display = 'none';
+            input.focus();
+        }
+    }
+};
+
+// Автоматическая инициализация чата после динамической загрузки footer.html
+document.addEventListener('DOMContentLoaded', () => {
+    window.RBChat.init();
+    const observer = new MutationObserver(() => {
+        if (document.getElementById('rbChatWidget') && !window.RBChat.initialized) {
+            window.RBChat.init();
+        }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+});

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Чаты — RadioBox Admin</title>
+    <link rel="stylesheet" href="/styles.css">
+    <style>
+        body { background: #f1f5f9; padding: 0; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .sidebar { width: 250px; background: #0d2b4e; color: white; display: flex; flex-direction: column; flex-shrink: 0; }
+        .sidebar-header { padding: 20px; font-size: 20px; font-weight: 800; border-bottom: 1px solid rgba(255,255,255,0.1); }
+        .nav-links { list-style: none; padding: 0; margin: 20px 0; flex: 1; }
+        .nav-links li a { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; color: #cbd5e1; text-decoration: none; font-weight: 600; border-left: 4px solid transparent; transition: 0.2s; }
+        .nav-links li a:hover, .nav-links li a.active { background: rgba(255,255,255,0.05); color: white; border-left-color: #189BFF; }
+        .sidebar-footer { padding: 20px; border-top: 1px solid rgba(255,255,255,0.1); }
+        .btn-logout { color: #fca5a5; text-decoration: none; font-size: 14px; font-weight: 600; }
+
+        .main-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 20px 24px; }
+        .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-shrink: 0; }
+        .admin-lang { font-size: 14px; font-weight: 600; }
+        .admin-lang a { text-decoration: none; color: #94a3b8; margin-left: 8px; }
+        .admin-lang a.active { color: #0f172a; text-decoration: underline; }
+
+        .chats-workspace { flex: 1; display: flex; background: #fff; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); overflow: hidden; border: 1px solid #e2e8f0; min-height: 0; }
+        .tickets-pane { width: 340px; border-right: 1px solid #e2e8f0; display: flex; flex-direction: column; background: #f8fafc; flex-shrink: 0; }
+        .tickets-filter { display: flex; gap: 6px; padding: 12px; border-bottom: 1px solid #e2e8f0; background: #fff; }
+        .filter-btn { flex: 1; padding: 7px 10px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; }
+        .filter-btn.active { background: #189BFF; color: #fff; border-color: #189BFF; }
+
+        .tickets-list { flex: 1; overflow-y: auto; }
+        .ticket-item { padding: 14px 16px; border-bottom: 1px solid #e2e8f0; cursor: pointer; transition: 0.15s; background: #fff; }
+        .ticket-item:hover { background: #f1f5f9; }
+        .ticket-item.active { background: #e0f2fe; border-left: 4px solid #189BFF; }
+        .ticket-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 8px; }
+        .ticket-title { font-weight: 700; font-size: 14px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ticket-badge { background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 10px; flex-shrink: 0; }
+        .ticket-preview { font-size: 13px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
+        .ticket-meta { display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8; }
+
+        .dialog-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #fff; }
+        .dialog-header { padding: 14px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #f8fafc; }
+        .dialog-info h3 { margin: 0 0 3px; font-size: 16px; color: #0f172a; }
+        .dialog-info span { font-size: 12px; color: #64748b; }
+        .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .btn-sm { padding: 7px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; color: #334155; }
+        .btn-sm:hover { background: #f1f5f9; }
+        .btn-sm.ai-on { background: #dcfce7; border-color: #86efac; color: #166534; }
+        .btn-sm.ai-off { background: #fef3c7; border-color: #fde047; color: #92400e; }
+        .btn-sm.danger { border-color: #fca5a5; color: #dc2626; }
+
+        .messages-area { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; background: #f8fafc; }
+        .msg-bubble { max-width: 72%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.45; word-wrap: break-word; white-space: pre-wrap; }
+        .msg-user { align-self: flex-start; background: #fff; border: 1px solid #e2e8f0; color: #0f172a; border-bottom-left-radius: 3px; }
+        .msg-ai { align-self: flex-end; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-bottom-right-radius: 3px; }
+        .msg-admin { align-self: flex-end; background: #189BFF; color: #fff; border-bottom-right-radius: 3px; }
+        .msg-meta { font-size: 11px; opacity: 0.75; margin-top: 4px; display: block; }
+
+        .reply-box { padding: 14px 20px; border-top: 1px solid #e2e8f0; display: flex; gap: 10px; background: #fff; }
+        .reply-box textarea { flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; font-family: inherit; font-size: 14px; resize: none; height: 46px; }
+        .reply-box textarea:focus { outline: none; border-color: #189BFF; }
+        .btn-send { background: #189BFF; color: #fff; border: none; border-radius: 8px; padding: 0 20px; font-weight: 700; cursor: pointer; font-size: 14px; }
+        .btn-send:hover { filter: brightness(1.08); }
+        .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 15px; }
+    </style>
+    <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+
+    <aside class="sidebar">
+        <div class="sidebar-header">RadioBox Seller</div>
+
+        <ul class="nav-links">
+            <li><a href="/admin/ru/dashboard">Заказы</a></li>
+            <li><a href="/admin/ru/products">Товары</a></li>
+            <li><a href="/admin/ru/reviews">Отзывы</a></li>
+            <li><a href="/admin/ru/chats" class="active">Чаты <span id="sidebarChatBadge" style="display:none; background:#ef4444; color:#fff; font-size:11px; padding:2px 7px; border-radius:10px;">0</span></a></li>
+            <li><a href="/admin/ru/showcase.html">Витрина (Обзор)</a></li>
+            <li><a href="/admin/ru/banners">Баннеры</a></li>
+            <li><a href="/admin/ru/settings">Настройки</a></li>
+        </ul>
+
+        <div class="sidebar-footer">
+            <a href="/admin/logout" class="btn-logout">Выйти</a>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <div class="page-header">
+            <h1 style="margin:0; font-size:24px;">Чаты с покупателями</h1>
+            <div class="admin-lang">
+                <a href="/admin/ru/chats" class="active">RU</a>
+                <a href="/admin/ua/chats">UA</a>
+            </div>
+        </div>
+
+        <div class="chats-workspace">
+            <div class="tickets-pane">
+                <div class="tickets-filter">
+                    <button class="filter-btn active" id="filterOpen" onclick="AdminChats.setFilter('open')">Открытые</button>
+                    <button class="filter-btn" id="filterClosed" onclick="AdminChats.setFilter('closed')">Закрытые</button>
+                    <button class="filter-btn" id="filterAll" onclick="AdminChats.setFilter('all')">Все</button>
+                </div>
+                <div class="tickets-list" id="ticketsList">
+                    <div style="padding:20px; text-align:center; color:#94a3b8;">Загрузка...</div>
+                </div>
+            </div>
+
+            <div class="dialog-pane" id="dialogPane">
+                <div class="empty-state">Выберите диалог слева, чтобы просмотреть или ответить</div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.AdminChats) AdminChats.init('ru');
+        });
+    </script>
+</body>
+</html>

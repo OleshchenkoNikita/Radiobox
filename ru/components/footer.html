@@ -46,3 +46,72 @@
         </div>
     </div>
 </footer>
+
+<!-- Виджет онлайн-чата RadioBox -->
+<div class="rb-chat-widget" id="rbChatWidget" data-lang="ru">
+    <button
+      type="button"
+      id="rbChatLauncher"
+      class="rb-chat-launcher"
+      aria-label="Открыть AI-чат"
+      title="Открыть AI-чат"
+      onclick="RBChat.open()"
+    >
+      <span class="rb-chat-launcher__icon-wrap" aria-hidden="true">
+        <svg class="rb-chat-launcher__svg" viewBox="0 0 40 40" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path
+            d="M8.5 9.5C8.5 7.84315 9.84315 6.5 11.5 6.5H28.5C30.1569 6.5 31.5 7.84315 31.5 9.5V23.5C31.5 25.1569 30.1569 26.5 28.5 26.5H16.5L10 32.5V26.5H11.5C9.84315 26.5 8.5 25.1569 8.5 23.5V9.5Z"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linejoin="round"
+          />
+          <text
+            x="20"
+            y="19.2"
+            text-anchor="middle"
+            fill="currentColor"
+            font-family="Inter, system-ui, -apple-system, sans-serif"
+            font-size="11.5"
+            font-weight="800"
+            letter-spacing="0.4"
+          >AI</text>
+        </svg>
+      </span>
+      <span id="rbChatUnreadBadge" class="rb-chat-unread-badge" style="display: none;">0</span>
+    </button>
+
+    <div class="rb-chat-window" id="rbChatWindow" style="display:none;" role="dialog" aria-label="Чат с поддержкой RadioBox">
+        <div class="rb-chat-header">
+            <div class="rb-chat-header-left">
+                <button type="button" class="rb-chat-icon-btn" id="rbChatBackBtn" title="К списку чатов" onclick="RBChat.showList()" style="display:none;">←</button>
+                <div>
+                    <div class="rb-chat-title" id="rbChatHeaderTitle">Поддержка RadioBox</div>
+                    <div class="rb-chat-subtitle" id="rbChatHeaderSub">ИИ-консультант и менеджер</div>
+                </div>
+            </div>
+            <div class="rb-chat-header-controls">
+                <button type="button" class="rb-chat-icon-btn" title="Свернуть" onclick="RBChat.minimize()">—</button>
+                <button type="button" class="rb-chat-icon-btn" title="Закрыть" onclick="RBChat.close()">✕</button>
+            </div>
+        </div>
+
+        <!-- Экран списка тикетов -->
+        <div class="rb-chat-list-view" id="rbChatListView" style="display:none;">
+            <div class="rb-chat-list-top">
+                <span>Ваши обращения</span>
+                <button type="button" class="rb-chat-new-btn" onclick="RBChat.startNewChat()">+ Новый чат</button>
+            </div>
+            <div class="rb-chat-tickets" id="rbChatTicketsContainer"></div>
+        </div>
+
+        <!-- Экран активного диалога -->
+        <div class="rb-chat-dialog-view" id="rbChatDialogView">
+            <div class="rb-chat-messages" id="rbChatMessages"></div>
+            <div class="rb-chat-typing" id="rbChatTyping" style="display:none;">Консультант печатает...</div>
+            <form class="rb-chat-form" onsubmit="event.preventDefault(); RBChat.sendMessage();">
+                <textarea id="rbChatInput" rows="1" placeholder="Задайте вопрос по товарам или заказу..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); RBChat.sendMessage();}"></textarea>
+                <button type="submit" class="rb-chat-send-btn" id="rbChatSendBtn" aria-label="Отправить">➤</button>
+            </form>
+        </div>
+    </div>
+</div>

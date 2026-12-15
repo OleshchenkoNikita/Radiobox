@@ -3049,3 +3049,389 @@ video::-webkit-media-controls-panel {
   width: 12px;
   height: 12px;
 }
+
+/* ==========================================
+   === ПЛАВАЮЩИЙ ВИДЖЕТ ОНЛАЙН-ЧАТА ===
+   ========================================== */
+.rb-chat-widget {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 9990;
+  font-family: inherit;
+}
+
+/* Цвета кнопки в тон сайта (при необходимости подставь CSS-переменные темы сайта) */
+.rb-chat-launcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 62px;
+  height: 62px;
+  border: none;
+  border-radius: 50%;
+  background: var(--primary-color, #0b3c6d);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(11, 60, 109, 0.28);
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rb-chat-launcher__svg {
+  width: 38px;
+  height: 38px;
+  display: block;
+  flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+  .rb-chat-widget {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .rb-chat-launcher {
+    width: 58px;
+    height: 58px;
+  }
+
+  .rb-chat-launcher__svg {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+.rb-chat-launcher:hover {
+  background: var(--primary-hover, #082c50);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(8, 44, 80, 0.35);
+}
+
+.rb-chat-launcher:focus-visible,
+.rb-chat-widget button:focus-visible {
+  outline: 3px solid #4da3ff;
+  outline-offset: 2px;
+}
+
+.rb-chat-launcher__icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* Надпись AI по центру значка */
+.rb-chat-launcher__ai-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -54%);
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: rgba(8, 44, 80, 0.92);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+@media (max-width: 480px) {
+  .rb-chat-widget {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .rb-chat-launcher {
+    width: 54px;
+    height: 54px;
+  }
+}
+
+.rb-chat-unread-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+}
+
+.rb-chat-window {
+  width: 370px;
+  max-width: calc(100vw - 24px);
+  height: 510px;
+  max-height: calc(100vh - 90px);
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, 0.22);
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rb-chat-header {
+  background: linear-gradient(135deg, #0d2b4e, #16437a);
+  color: #fff;
+  padding: 13px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rb-chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rb-chat-title {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rb-chat-subtitle {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.rb-chat-header-controls {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rb-chat-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+}
+
+.rb-chat-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.rb-chat-list-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.rb-chat-list-top {
+  padding: 12px 16px;
+  background: #fff;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.rb-chat-new-btn {
+  background: #189BFF;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rb-chat-tickets {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.rb-chat-ticket-card {
+  padding: 13px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fff;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.rb-chat-ticket-card:hover {
+  background: #f1f5f9;
+}
+
+.rb-chat-ticket-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.rb-chat-ticket-subj {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rb-chat-ticket-pill {
+  background: #ef4444;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 10px;
+}
+
+.rb-chat-ticket-last {
+  font-size: 12.5px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rb-chat-dialog-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #f8fafc;
+}
+
+.rb-chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rb-msg {
+  max-width: 82%;
+  padding: 9px 13px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.rb-msg-user {
+  align-self: flex-end;
+  background: #189BFF;
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.rb-msg-bot {
+  align-self: flex-start;
+  background: #fff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  border-bottom-left-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+}
+
+.rb-msg-author {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-bottom: 3px;
+  color: #189BFF;
+}
+
+.rb-msg-time {
+  display: block;
+  font-size: 10px;
+  opacity: 0.7;
+  margin-top: 4px;
+  text-align: right;
+}
+
+.rb-chat-typing {
+  padding: 6px 16px;
+  font-size: 12px;
+  color: #64748b;
+  font-style: italic;
+  background: #f8fafc;
+}
+
+.rb-chat-form {
+  padding: 10px 12px;
+  background: #fff;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.rb-chat-form textarea {
+  flex: 1;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13.5px;
+  resize: none;
+  max-height: 96px;
+  line-height: 1.35;
+}
+
+.rb-chat-form textarea:focus {
+  outline: none;
+  border-color: #189BFF;
+}
+
+.rb-chat-send-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #189BFF;
+  color: #fff;
+  border: none;
+  font-size: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rb-chat-send-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
