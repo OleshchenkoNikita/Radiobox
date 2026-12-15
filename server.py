@@ -275,6 +275,7 @@ def init_db():
             'google_verification': '',
             'robots_txt': 'User-agent: *\nDisallow: /admin\nDisallow: /superadmin\nDisallow: /cart\nDisallow: /api\nDisallow: *?search=\nAllow: /',
             'crm_api_key': '',
+            'gemini_api_key': '',
             'nova_poshta_api_key': 'ВАШ_ТЕКУЩИЙ_КЛЮЧ_ИЗ_КОДА',  # Перенесите сюда ключ из кода
             'privatbank_merchant_id': '',
             'privatbank_password': '',
