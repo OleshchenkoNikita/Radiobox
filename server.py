@@ -87,6 +87,13 @@ def add_security_headers(response):
         "font-src 'self' https://fonts.gstatic.com data:;"
     )
 
+    # Запрещаем кэширование API, админки и HTML-страниц
+    if request.path.startswith('/api/') or request.path.startswith('/admin') or request.path.startswith(
+            '/superadmin') or response.mimetype == 'text/html':
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0, private'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+
     return response
 
 # === СЛОВАРЬ ДЛЯ ИСПРАВЛЕНИЯ РАСКЛАДКИ (QWERTY -> ЙЦУКЕН) ===
