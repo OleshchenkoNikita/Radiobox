@@ -2815,6 +2815,8 @@ const AdminChats = {
     activeTicketId: null,
     lastKnownUnread: null,
     pollTimer: null,
+    baseTitle: null,
+    baseFaviconHref: null,
 
     playNotificationSound: function() {
         try {
@@ -2856,6 +2858,93 @@ const AdminChats = {
         this.loadTickets();
     },
 
+    initTabIndicator: function() {
+        if (this.baseTitle === null) {
+            this.baseTitle = document.title;
+        }
+        if (this.baseFaviconHref === null) {
+            const link = document.querySelector('link[rel~="icon"]');
+            this.baseFaviconHref = link ? link.href : '';
+        }
+    },
+
+    setTabBadge: function(count) {
+        this.initTabIndicator();
+
+        // 1. Текст во вкладке браузера
+        document.title = count > 0 ? `(${count}) ${this.baseTitle}` : this.baseTitle;
+
+        // 2. Красный кружочек с числом на иконке вкладки (favicon)
+        let link = document.querySelector('link[rel="icon"][data-chat-badge="1"]');
+        if (!link) {
+            link = document.querySelector('link[rel~="icon"]') || document.createElement('link');
+            link.rel = 'icon';
+            link.setAttribute('data-chat-badge', '1');
+            document.head.appendChild(link);
+        }
+
+        if (count <= 0) {
+            if (this.baseFaviconHref) {
+                link.href = this.baseFaviconHref;
+            }
+            return;
+        }
+
+        const size = 32;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const drawBadge = (bgImg) => {
+            ctx.clearRect(0, 0, size, size);
+            if (bgImg) {
+                ctx.drawImage(bgImg, 0, 0, size, size);
+            } else {
+                // Фолбэк-фон, если у страницы админки нет своего favicon
+                ctx.fillStyle = '#0d2b4e';
+                ctx.beginPath();
+                ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            const text = count > 99 ? '99+' : String(count);
+            const radius = text.length > 2 ? 12 : 11;
+            const cx = size - radius;
+            const cy = radius;
+
+            // Красный кружочек с тонкой светлой обводкой
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+
+            // Цифра внутри кружочка
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `bold ${text.length > 2 ? 10 : 12}px system-ui, -apple-system, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, cx, cy + 0.5);
+
+            link.href = canvas.toDataURL('image/png');
+        };
+
+        if (this.baseFaviconHref && !this.baseFaviconHref.startsWith('data:image/svg+xml')) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => drawBadge(img);
+            img.onerror = () => drawBadge(null);
+            img.src = this.baseFaviconHref;
+        } else {
+            drawBadge(null);
+        }
+    },
+
     updateBadge: function(totalUnread) {
         const badge = document.getElementById('sidebarChatBadge');
         if (badge) {
@@ -2866,6 +2955,9 @@ const AdminChats = {
                 badge.style.display = 'none';
             }
         }
+
+        this.setTabBadge(totalUnread);
+
         if (this.lastKnownUnread !== null && totalUnread > this.lastKnownUnread) {
             this.playNotificationSound();
         }
