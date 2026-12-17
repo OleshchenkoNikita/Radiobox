@@ -2884,15 +2884,24 @@ const AdminChats = {
         }
 
         if (numericCount <= 0) {
-            const oldLinks = document.querySelectorAll('link[rel~="icon"]');
-            oldLinks.forEach(el => el.remove());
+            document.querySelectorAll('link[rel~="icon"]').forEach(el => el.remove());
+
+            const cleanLink = document.createElement('link');
+            cleanLink.rel = 'icon';
 
             if (this.baseFaviconHref) {
-                const freshLink = document.createElement('link');
-                freshLink.rel = 'icon';
-                freshLink.href = this.baseFaviconHref;
-                document.head.appendChild(freshLink);
+                if (this.baseFaviconHref.startsWith('data:')) {
+                    cleanLink.href = this.baseFaviconHref;
+                } else {
+                    const sep = this.baseFaviconHref.includes('?') ? '&' : '?';
+                    cleanLink.href = `${this.baseFaviconHref}${sep}_cb=${Date.now()}`;
+                }
+            } else {
+                // 1x1 прозрачный GIF, чтобы Chrome гарантированно сбросил canvas-иконку
+                cleanLink.href = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
             }
+
+            document.head.appendChild(cleanLink);
             return;
         }
 
