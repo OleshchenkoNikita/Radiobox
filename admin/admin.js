@@ -2884,10 +2884,14 @@ const AdminChats = {
         }
 
         if (numericCount <= 0) {
+            const oldLinks = document.querySelectorAll('link[rel~="icon"]');
+            oldLinks.forEach(el => el.remove());
+
             if (this.baseFaviconHref) {
-                link.href = this.baseFaviconHref;
-            } else {
-                link.remove();
+                const freshLink = document.createElement('link');
+                freshLink.rel = 'icon';
+                freshLink.href = this.baseFaviconHref;
+                document.head.appendChild(freshLink);
             }
             return;
         }
