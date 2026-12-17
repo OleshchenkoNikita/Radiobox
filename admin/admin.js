@@ -2860,21 +2860,21 @@ const AdminChats = {
 
     initTabIndicator: function() {
         if (this.baseTitle === null) {
-            this.baseTitle = document.title;
+            this.baseTitle = document.title.replace(/^\(\d+\+?\)\s*/, '');
         }
         if (this.baseFaviconHref === null) {
-            const link = document.querySelector('link[rel~="icon"]');
-            this.baseFaviconHref = link ? link.href : '';
+            const existingLink = document.querySelector('link[rel~="icon"]:not([data-chat-badge="1"])')
+                || document.querySelector('link[rel~="icon"]');
+            this.baseFaviconHref = existingLink ? existingLink.href : '';
         }
     },
 
     setTabBadge: function(count) {
         this.initTabIndicator();
 
-        // 1. Текст во вкладке браузера
-        document.title = count > 0 ? `(${count}) ${this.baseTitle}` : this.baseTitle;
+        const numericCount = Number(count) || 0;
+        document.title = numericCount > 0 ? `(${numericCount}) ${this.baseTitle}` : this.baseTitle;
 
-        // 2. Красный кружочек с числом на иконке вкладки (favicon)
         let link = document.querySelector('link[rel="icon"][data-chat-badge="1"]');
         if (!link) {
             link = document.querySelector('link[rel~="icon"]') || document.createElement('link');
@@ -2883,9 +2883,11 @@ const AdminChats = {
             document.head.appendChild(link);
         }
 
-        if (count <= 0) {
+        if (numericCount <= 0) {
             if (this.baseFaviconHref) {
                 link.href = this.baseFaviconHref;
+            } else {
+                link.remove();
             }
             return;
         }
@@ -3135,6 +3137,8 @@ const AdminChats = {
 document.addEventListener('DOMContentLoaded', () => {
     const isAdminPage = window.location.pathname.startsWith('/admin/') && !window.location.pathname.includes('/login');
     if (!isAdminPage) return;
+
+    AdminChats.initTabIndicator();
 
     const pollAdminChats = async () => {
         if (document.getElementById('ticketsList')) {
