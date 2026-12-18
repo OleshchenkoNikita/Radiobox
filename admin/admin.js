@@ -3045,7 +3045,7 @@ const AdminChats = {
             const aiBtnClass = t.ai_paused ? 'ai-off' : 'ai-on';
 
             const statusBtnText = t.status === 'open'
-                ? (isUA ? '✓ Закрити тікет' : '✓ Закрыть тикет')
+                ? (isUA ? '✓ Закрити чат' : '✓ Закрыть чат')
                 : (isUA ? '↺ Відкрити знову' : '↺ Открыть снова');
 
             const msgsHtml = data.messages.map(m => {
