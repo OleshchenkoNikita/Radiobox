@@ -913,15 +913,25 @@ def create_order():
                 if not db_prod:
                     return f"Ошибка: Товар ID {prod_id} не найден в базе.", 400
 
+                referer = request.headers.get('Referer', '')
+                lang = (request.form.get('lang') or '').lower()
+                is_ua = lang.startswith('ua') or lang.startswith('uk') or '/ua/' in referer
+
                 if not db_prod['in_stock'] or db_prod['qty_stock'] < req_qty:
-                    return f"Ошибка: Товар '{db_prod['title_ru']}' недоступен в запрашиваемом количестве (Остаток: {db_prod['qty_stock']}).", 400
+                    if is_ua:
+                        prod_title = db_prod['title_ua'] or 'Товар'
+                        msg = f"Помилка: Товар '{prod_title}' недоступний у запитуваній кількості (Залишок: {db_prod['qty_stock']})."
+                    else:
+                        prod_title = db_prod['title_ru'] or 'Товар'
+                        msg = f"Ошибка: Товар '{prod_title}' недоступен в запрашиваемом количестве (Остаток: {db_prod['qty_stock']})."
+                    return msg, 400
 
                 actual_price = float(db_prod['price'])
                 total_sum += actual_price * req_qty
 
                 # Перезаписываем данные из базы, чтобы не доверять браузеру
                 req_item['price'] = actual_price
-                req_item['title'] = db_prod['title_ru']
+                req_item['title'] = db_prod['title_ua']
                 req_item['sku'] = db_prod['sku']
                 req_item['category'] = db_prod['category']
                 items.append(req_item)
