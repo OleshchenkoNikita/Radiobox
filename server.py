@@ -190,7 +190,8 @@ def init_db():
                         email TEXT UNIQUE NOT NULL,
                         phone TEXT,
                         password TEXT NOT NULL,
-                        role TEXT DEFAULT 'client'  -- 'client', 'manager', 'superadmin'
+                        role TEXT DEFAULT 'client',  -- 'client', 'manager', 'superadmin'
+                        sound_enabled INTEGER DEFAULT 1
                     )
                 ''')
 
@@ -389,11 +390,17 @@ def init_db():
             ("categories", "seo_description_ua", "TEXT DEFAULT ''")
         ]
 
-        for table, col, dtype in category_cols:
+        # === МИГРАЦИЯ ДЛЯ ПОЛЬЗОВАТЕЛЕЙ (звук уведомлений чатов) ===
+        user_cols = [
+            ("users", "sound_enabled", "INTEGER DEFAULT 1"),
+        ]
+
+        for table, col, dtype in category_cols + user_cols:
             try:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {col} {dtype}")
+                print(f"[Migration] Добавлена колонка {col} в таблицу {table}")
             except sqlite3.OperationalError:
-                pass  # Колонка уже есть
+                pass
 
         for table, col, dtype in new_columns:
             try:
@@ -448,14 +455,6 @@ def init_db():
                 print(f"[Migration] Добавлена колонка {col} в таблицу {table}")
             except sqlite3.OperationalError:
                 pass # Колонка уже есть, идем дальше
-
-        # Создаем дефолтного админа, если нет
-        cursor.execute("SELECT count(*) FROM admins")
-        if cursor.fetchone()[0] == 0:
-            pw_hash = generate_password_hash("admin123")
-            cursor.execute("INSERT INTO admins (login, password) VALUES (?, ?)", ("admin", pw_hash))
-            print("[Init] Создан админ по умолчанию: admin / admin123")
-
 
         # === МАССОВОЕ ОБНОВЛЕНИЕ СТАТУСОВ ===
         # Если заказ оплачен, но статус не "Оплаченный" — исправляем
@@ -1158,9 +1157,11 @@ def admin_login_lang(lang):
             user = cursor.fetchone()
 
             if user and check_password_hash(user['password'], password):
+                sound_enabled = int(user['sound_enabled']) if 'sound_enabled' in user.keys() and user['sound_enabled'] is not None else 1
                 session['user_id'] = user['id']
                 session['email'] = user['email']
                 session['role'] = user['role']
+                session['chat_sound_enabled'] = bool(sound_enabled)
                 session.permanent = True
                 return redirect(f'/admin/{lang}/dashboard')
             else:
@@ -4449,7 +4450,21 @@ def admin_get_chats():
         tickets = [dict(r) for r in rows]
         total_unread = conn.execute("SELECT COALESCE(SUM(unread_admin), 0) FROM chat_tickets WHERE status = 'open'").fetchone()[0]
 
-    return jsonify({"success": True, "tickets": tickets, "total_unread": total_unread})
+    user_id = session.get('user_id')
+    sound_enabled = True
+    if user_id:
+        with sqlite3.connect(DB_NAME) as conn:
+            row = conn.execute("SELECT sound_enabled FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row and row[0] is not None:
+                sound_enabled = bool(row[0])
+        session['chat_sound_enabled'] = sound_enabled
+
+    return jsonify({
+        "success": True,
+        "tickets": tickets,
+        "total_unread": total_unread,
+        "sound_enabled": bool(sound_enabled) if sound_enabled is not None else True,
+    })
 
 
 @app.route('/api/admin/chats/<int:ticket_id>/messages', methods=['GET'])
@@ -4533,6 +4548,50 @@ def admin_update_chat_status(ticket_id):
         conn.commit()
     return jsonify({"success": True})
 
+@app.route('/api/admin/chats/sound', methods=['GET'])
+@role_required('manager', 'superadmin')
+@limiter.exempt
+def admin_get_chat_sound():
+    user_id = session.get('user_id')
+    enabled = True
+    with sqlite3.connect(DB_NAME) as conn:
+        row = conn.execute("SELECT sound_enabled FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row and row[0] is not None:
+            enabled = bool(row[0])
+    session['chat_sound_enabled'] = enabled
+    return jsonify({"success": True, "sound_enabled": enabled})
+
+
+@app.route('/api/admin/chats/sound', methods=['POST'])
+@role_required('manager', 'superadmin')
+def admin_set_chat_sound():
+    user_id = session.get('user_id')
+    if not user_id:
+        return jsonify({"success": False, "error": "Unauthorized"}), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "Invalid JSON body"}), 400
+
+    if 'enabled' in data:
+        raw = data.get('enabled')
+        enabled = raw.strip().lower() in ('1', 'true', 'yes', 'on') if isinstance(raw, str) else bool(raw)
+    elif 'muted' in data:
+        raw = data.get('muted')
+        muted = raw.strip().lower() in ('1', 'true', 'yes', 'on') if isinstance(raw, str) else bool(raw)
+        enabled = not muted
+    else:
+        return jsonify({"success": False, "error": "Missing enabled or muted"}), 400
+
+    db_val = 1 if enabled else 0
+    with sqlite3.connect(DB_NAME) as conn:
+        cur = conn.execute("UPDATE users SET sound_enabled = ? WHERE id = ?", (db_val, user_id))
+        conn.commit()
+        if cur.rowcount == 0:
+            return jsonify({"success": False, "error": "User not found"}), 404
+
+    session['chat_sound_enabled'] = enabled
+    return jsonify({"success": True, "sound_enabled": enabled})
 
 init_db()
 

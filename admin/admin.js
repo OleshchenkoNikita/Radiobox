@@ -2817,23 +2817,138 @@ const AdminChats = {
     pollTimer: null,
     baseTitle: null,
     baseFaviconHref: null,
+    soundEnabled: true,
+    soundUpdating: false,
+    soundUpdatedAt: 0,
+    audioCtx: null,
 
-    playNotificationSound: function() {
+    applySoundButtonUI() {
+        const btn = document.getElementById('chatSoundToggleBtn');
+        if (!btn) return;
+        const enabled = Boolean(this.soundEnabled);
+        btn.setAttribute('aria-pressed', String(enabled));
+        btn.classList.toggle('active', enabled);
+        btn.classList.toggle('is-muted', !enabled);
+        const onLabel = btn.dataset.labelOn || '🔊 Звук';
+        const offLabel = btn.dataset.labelOff || '🔇 Без звука';
+        btn.textContent = enabled ? onLabel : offLabel;
+    },
+
+    showToast: function(message, type = 'info') {
+        let container = document.getElementById('chatToastContainer');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'chatToastContainer';
+            container.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;flex-direction:column;gap:8px;pointer-events:none;';
+            document.body.appendChild(container);
+        }
+
+        const toast = document.createElement('div');
+        const isError = type === 'error';
+        toast.style.cssText = [
+            'pointer-events:auto',
+            'min-width:240px',
+            'max-width:380px',
+            'padding:10px 14px',
+            'border-radius:8px',
+            'color:#fff',
+            'font-size:13px',
+            'font-weight:600',
+            'box-shadow:0 6px 18px rgba(15,23,42,0.22)',
+            `background:${isError ? '#dc2626' : '#0f172a'}`,
+            'transition:opacity 0.25s ease'
+        ].join(';');
+        toast.textContent = String(message || '');
+        container.appendChild(toast);
+
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            setTimeout(() => toast.remove(), 250);
+        }, 3500);
+    },
+
+    unlockAudioContext: function() {
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
-            gain.gain.setValueAtTime(0.15, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.35);
+            if (!AudioCtx) return null;
+            if (!this.audioCtx) {
+                this.audioCtx = new AudioCtx();
+            }
+            if (this.audioCtx.state === 'suspended') {
+                this.audioCtx.resume().catch(() => {});
+            }
+            return this.audioCtx;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    async setSoundEnabled(enabled, persist = true) {
+        const prev = this.soundEnabled;
+        const next = Boolean(enabled);
+        this.soundEnabled = next;
+        this.soundUpdating = true;
+        this.soundUpdatedAt = Date.now();
+        this.applySoundButtonUI();
+
+        if (next) {
+            this.unlockAudioContext();
+        }
+
+        if (!persist) {
+            this.soundUpdating = false;
+            return;
+        }
+
+        try {
+            const resp = await fetch('/api/admin/chats/sound', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: next }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                throw new Error(data.error || 'Failed to save sound setting');
+            }
+            this.soundEnabled = Boolean(data.sound_enabled);
+            this.soundUpdatedAt = Date.now();
+            this.applySoundButtonUI();
+        } catch (err) {
+            this.soundEnabled = prev;
+            this.applySoundButtonUI();
+            if (typeof this.showToast === 'function') {
+                this.showToast(err.message || 'Ошибка сохранения настройки звука', 'error');
+            }
+        } finally {
+            this.soundUpdating = false;
+        }
+    },
+
+    playNotificationSound: function() {
+        if (!this.soundEnabled) return;
+        try {
+            const ctx = this.unlockAudioContext();
+            if (!ctx) return;
+
+            const triggerBeep = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
+                gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.35);
+            };
+
+            if (ctx.state === 'suspended') {
+                ctx.resume().then(triggerBeep).catch(() => {});
+                return;
+            }
+            triggerBeep();
         } catch (e) {}
     },
 
@@ -2984,6 +3099,12 @@ const AdminChats = {
             const res = await fetch(`/api/admin/chats?status=${this.filter}`);
             const data = await res.json();
             if (!data.success) return;
+
+            const canSyncSound = !this.soundUpdating && (Date.now() - this.soundUpdatedAt > 1500);
+            if (canSyncSound && typeof data.sound_enabled === 'boolean') {
+                this.soundEnabled = data.sound_enabled;
+                this.applySoundButtonUI();
+            }
 
             this.updateBadge(data.total_unread || 0);
 
@@ -3152,6 +3273,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!isAdminPage) return;
 
     AdminChats.initTabIndicator();
+    AdminChats.applySoundButtonUI();
+
+    const soundBtn = document.getElementById('chatSoundToggleBtn');
+    if (soundBtn) {
+        soundBtn.addEventListener('click', () => {
+            AdminChats.setSoundEnabled(!AdminChats.soundEnabled, true);
+        });
+    }
 
     const pollAdminChats = async () => {
         if (document.getElementById('ticketsList')) {
@@ -3165,7 +3294,14 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await fetch('/api/admin/chats?status=open');
                 const data = await res.json();
-                if (data.success) AdminChats.updateBadge(data.total_unread || 0);
+                if (data.success) {
+                    const canSyncSound = !AdminChats.soundUpdating && (Date.now() - AdminChats.soundUpdatedAt > 1500);
+                    if (canSyncSound && typeof data.sound_enabled === 'boolean') {
+                        AdminChats.soundEnabled = data.sound_enabled;
+                        AdminChats.applySoundButtonUI();
+                    }
+                    AdminChats.updateBadge(data.total_unread || 0);
+                }
             } catch (e) {}
         }
     };
