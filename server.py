@@ -717,11 +717,12 @@ def api_logout():
     session.clear()
     resp = jsonify({"success": True})
     resp.delete_cookie(
-        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
+        'rb_session',
         path='/',
+        domain='radio-box.com.ua',
         secure=True,
         httponly=True,
-        samesite='Lax',
+        samesite='Lax'
     )
     return resp
 
@@ -1208,11 +1209,12 @@ def admin_logout():
     session.clear()
     resp = redirect('/admin/ru/login')
     resp.delete_cookie(
-        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
+        'rb_session',
         path='/',
+        domain='radio-box.com.ua',
         secure=True,
         httponly=True,
-        samesite='Lax',
+        samesite='Lax'
     )
     return resp
 
