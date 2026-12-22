@@ -1771,7 +1771,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // Только после ответа сервера удаляем локальные данные
+            const chatSid = localStorage.getItem('rb_chat_session_id');
             localStorage.removeItem('rb_session_v1');
+            localStorage.removeItem('rb_chat_session_id');
+            if (chatSid) {
+                localStorage.removeItem(`rb_chat_ai_off_${chatSid}`);
+                localStorage.removeItem(`rb_chat_fb_sent_${chatSid}`);
+            }
 
             // Теперь переходим на главную
             location.href = isUA ? '/ua/index.html' : '/ru/index.html';
