@@ -746,6 +746,7 @@ def api_logout():
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
+    resp.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
     return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
@@ -1230,16 +1231,28 @@ def serve_admin_static_files(filename):
 def admin_logout():
     cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
     cookie_domain = app.config.get('SESSION_COOKIE_DOMAIN')
+    secure = app.config.get('SESSION_COOKIE_SECURE', True)
+    samesite = app.config.get('SESSION_COOKIE_SAMESITE', 'Lax')
+
     session.clear()
+    session.modified = True
+
     resp = redirect('/admin/ru/login')
-    resp.delete_cookie(
-        cookie_name,
-        path='/',
-        domain=cookie_domain,
-        secure=app.config.get('SESSION_COOKIE_SECURE', True),
-        httponly=True,
-        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
-    )
+    delete_kwargs = {
+        "path": "/",
+        "secure": secure,
+        "httponly": True,
+        "samesite": samesite,
+    }
+    resp.delete_cookie(cookie_name, **delete_kwargs)
+    if cookie_domain:
+        resp.delete_cookie(cookie_name, domain=cookie_domain, **delete_kwargs)
+
+    resp.delete_cookie("rb_chat_session_id", path="/", secure=secure, samesite=samesite)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    resp.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
     return resp
 
 # === АДМИНКА: СТРАНИЦЫ И API ===
