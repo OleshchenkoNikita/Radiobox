@@ -714,16 +714,17 @@ def login():
 
 @app.route('/api/logout', methods=['POST'])
 def api_logout():
+    cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
     session.clear()
     resp = jsonify({"success": True})
     resp.delete_cookie(
-        'rb_session',
+        cookie_name,
         path='/',
-        domain='radio-box.com.ua',
-        secure=True,
+        secure=app.config.get('SESSION_COOKIE_SECURE', True),
         httponly=True,
-        samesite='Lax'
+        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
     )
+    resp.delete_cookie(cookie_name, path='/', domain='radio-box.com.ua')
     return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
@@ -1206,15 +1207,17 @@ def serve_admin_static_files(filename):
 # 3. Выход
 @app.route('/admin/logout')
 def admin_logout():
+    cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
     session.clear()
     resp = redirect('/admin/ru/login')
     resp.delete_cookie(
-        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
+        cookie_name,
         path='/',
-        secure=True,
+        secure=app.config.get('SESSION_COOKIE_SECURE', True),
         httponly=True,
-        samesite='Lax',
+        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
     )
+    resp.delete_cookie(cookie_name, path='/', domain='radio-box.com.ua')
     return resp
 
 # === АДМИНКА: СТРАНИЦЫ И API ===
