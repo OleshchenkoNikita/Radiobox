@@ -397,9 +397,10 @@ def init_db():
             ("categories", "seo_description_ua", "TEXT DEFAULT ''")
         ]
 
-        # === МИГРАЦИЯ ДЛЯ ПОЛЬЗОВАТЕЛЕЙ (звук уведомлений чатов) ===
+        # === МИГРАЦИЯ ДЛЯ ПОЛЬЗОВАТЕЛЕЙ ===
         user_cols = [
             ("users", "sound_enabled", "INTEGER DEFAULT 1"),
+            ("users", "token_version", "INTEGER DEFAULT 1"),
         ]
 
         for table, col, dtype in category_cols + user_cols:
@@ -507,22 +508,38 @@ def make_daily_backup():
             os.remove(os.path.join('backups', f))
             print(f"[Backup] Удален старый файл: {f}")
 
+def _is_session_token_valid():
+    user_id = session.get('user_id')
+    if not user_id:
+        return False
+    tv = session.get('tv')
+    try:
+        with sqlite3.connect(DB_NAME) as conn:
+            row = conn.execute("SELECT token_version, role FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return False
+        db_tv = int(row[0] if row[0] is not None else 1)
+        if tv is None or int(tv) != db_tv:
+            return False
+        session['role'] = row[1]
+        return True
+    except Exception:
+        return False
+
 # === ДЕКОРАТОР ДЛЯ ЗАЩИТЫ АДМИНКИ ===
 def role_required(*allowed_roles):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            user_role = session.get('role')
-
-            if not user_role:
-                # Если пытаются зайти в /superadmin
+            if not _is_session_token_valid():
+                session.clear()
                 if request.path.startswith('/superadmin'):
                     return redirect('/superadmin/login')
-                # Если пытаются зайти в /admin
                 if request.path.startswith('/admin'):
-                    # По умолчанию редиректим на RU версию логина
                     return redirect('/admin/ru/login')
                 return jsonify({"success": False, "error": "Нужна авторизация"}), 401
+
+            user_role = session.get('role')
 
             # Супер-админ проходит везде, остальные — по списку ролей
             if user_role == 'superadmin' or user_role in allowed_roles:
@@ -658,6 +675,7 @@ def register():
             session['user_id'] = user_id
             session['email'] = data['email']
             session['role'] = role
+            session['tv'] = 1
 
             return jsonify({
                 "success": True,
@@ -692,10 +710,13 @@ def login():
         user = cursor.fetchone()
 
         if user and check_password_hash(user['password'], password):
+            tv = int(user['token_version']) if 'token_version' in user.keys() and user[
+                'token_version'] is not None else 1
             # Сохраняем всё необходимое в сессию
             session['user_id'] = user['id']
             session['email'] = user['email']
-            session['role'] = user['role'] # Теперь роль 'superadmin' или 'manager' сохранится
+            session['role'] = user['role']  # Теперь роль 'superadmin' или 'manager' сохранится
+            session['tv'] = tv
             session.permanent = True
 
             return jsonify({
@@ -717,6 +738,16 @@ def api_logout():
     cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
     before_uid = session.get('user_id')
     before_keys = list(session.keys())
+    if before_uid:
+        try:
+            with sqlite3.connect(DB_NAME) as conn:
+                conn.execute(
+                    "UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
+                    (before_uid,),
+                )
+                conn.commit()
+        except Exception as e:
+            print(f"[AUTH_LOGOUT] token_version bump error: {e}", flush=True)
     session.clear()
     session.modified = True
     print(
@@ -746,7 +777,6 @@ def api_logout():
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
-    resp.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
     return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
@@ -791,7 +821,10 @@ def change_password():
 
     with sqlite3.connect(DB_NAME) as conn:
         cursor = conn.cursor()
-        cursor.execute('UPDATE users SET password = ? WHERE email = ?', (hashed_pw, email))
+        cursor.execute(
+            'UPDATE users SET password = ?, token_version = COALESCE(token_version, 1) + 1 WHERE email = ?',
+            (hashed_pw, email),
+        )
         conn.commit()
 
     return jsonify({"success": True})
@@ -1205,10 +1238,14 @@ def admin_login_lang(lang):
             user = cursor.fetchone()
 
             if user and check_password_hash(user['password'], password):
-                sound_enabled = int(user['sound_enabled']) if 'sound_enabled' in user.keys() and user['sound_enabled'] is not None else 1
+                sound_enabled = int(user['sound_enabled']) if 'sound_enabled' in user.keys() and user[
+                    'sound_enabled'] is not None else 1
+                tv = int(user['token_version']) if 'token_version' in user.keys() and user[
+                    'token_version'] is not None else 1
                 session['user_id'] = user['id']
                 session['email'] = user['email']
                 session['role'] = user['role']
+                session['tv'] = tv
                 session['chat_sound_enabled'] = bool(sound_enabled)
                 session.permanent = True
                 return redirect(f'/admin/{lang}/dashboard')
@@ -1234,6 +1271,17 @@ def admin_logout():
     secure = app.config.get('SESSION_COOKIE_SECURE', True)
     samesite = app.config.get('SESSION_COOKIE_SAMESITE', 'Lax')
 
+    uid = session.get('user_id')
+    if uid:
+        try:
+            with sqlite3.connect(DB_NAME) as conn:
+                conn.execute(
+                    "UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
+                    (uid,),
+                )
+                conn.commit()
+        except Exception as e:
+            print(f"[ADMIN_LOGOUT] token_version bump error: {e}", flush=True)
     session.clear()
     session.modified = True
 
@@ -1252,7 +1300,6 @@ def admin_logout():
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
-    resp.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
     return resp
 
 # === АДМИНКА: СТРАНИЦЫ И API ===
@@ -3541,6 +3588,9 @@ def get_user_status():
         flush=True,
     )
     if has_uid:
+        if not _is_session_token_valid():
+            session.clear()
+            return jsonify({"is_logged_in": False})
         return jsonify({
             "is_logged_in": True,
             "user": {
