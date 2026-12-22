@@ -2424,24 +2424,42 @@ document.addEventListener('DOMContentLoaded', () => {
             // Удаляем старые, чтобы не дублировалось
             document.querySelectorAll('.auth-user').forEach(el => el.remove());
 
-            if (user) {
-                const html = `
-                <div class="auth-user" id="userMenuTrigger" style="cursor:pointer; display:flex; align-items:center; gap:6px;">
-                    ${iconUser}
-                    <span class="link" style="border-bottom:1px dotted transparent;">${user.name} ${user.surname || ''}</span>
-                </div>`;
-                reviewsBlock.insertAdjacentHTML('beforebegin', html);
-            } else {
-                const txtLogin = isUA ? "Вхід" : "Вход";
-                const txtReg = isUA ? "Реєстрація" : "Регистрация";
-                const html = `
-                <div class="auth-user" style="display:flex; align-items:center; gap:6px;">
-                    ${iconUser}
-                    <a href="#" class="link" data-auth-trigger="login">${txtLogin}</a>
-                    <span class="sep">|</span>
-                    <a href="#" class="link" data-auth-trigger="register">${txtReg}</a>
-                </div>`;
-                reviewsBlock.insertAdjacentHTML('beforebegin', html);
+            const renderAuthBlock = (currentUser) => {
+                document.querySelectorAll('.auth-user').forEach(el => el.remove());
+                if (currentUser) {
+                    const displayName = [currentUser.name, currentUser.surname].filter(Boolean).join(' ') || currentUser.email || '';
+                    const html = `
+                    <div class="auth-user" id="userMenuTrigger" style="cursor:pointer; display:flex; align-items:center; gap:6px;">
+                        ${iconUser}
+                        <span class="link" style="border-bottom:1px dotted transparent;">${window.escapeHTML(displayName)}</span>
+                    </div>`;
+                    reviewsBlock.insertAdjacentHTML('beforebegin', html);
+                } else {
+                    const txtLogin = isUA ? "Вхід" : "Вход";
+                    const txtReg = isUA ? "Реєстрація" : "Регистрация";
+                    const html = `
+                    <div class="auth-user" style="display:flex; align-items:center; gap:6px;">
+                        ${iconUser}
+                        <a href="#" class="link" data-auth-trigger="login">${txtLogin}</a>
+                        <span class="sep">|</span>
+                        <a href="#" class="link" data-auth-trigger="register">${txtReg}</a>
+                    </div>`;
+                    reviewsBlock.insertAdjacentHTML('beforebegin', html);
+                }
+            };
+
+            renderAuthBlock(user);
+
+            if (!reviewsBlock.dataset.authSyncBound) {
+                reviewsBlock.dataset.authSyncBound = '1';
+                document.addEventListener('rbSessionSynced', (e) => {
+                    renderAuthBlock(e.detail || null);
+                });
+                window.addEventListener('pageshow', (e) => {
+                    if (e.persisted) {
+                        syncSessionWithLocalStorage();
+                    }
+                });
             }
         }
 
@@ -3005,7 +3023,10 @@ async function syncSessionWithLocalStorage() {
     const SESSION_KEY = 'rb_session_v1';
     _rbSessionSyncPromise = (async () => {
         try {
-            const res = await fetch('/api/user/status', { cache: 'no-store' });
+            const res = await fetch('/api/user/status', {
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
             const data = await res.json();
 
             let localUser = null;
