@@ -97,6 +97,10 @@ def add_security_headers(response):
         response.headers['Expires'] = '0'
         response.headers['Vary'] = 'Cookie'
 
+    # Гасим хвост старой cookie 'session', если браузер всё ещё её присылает
+    if 'session' in request.cookies:
+        response.delete_cookie('session', path='/')
+
     return response
 
 # === СЛОВАРЬ ДЛЯ ИСПРАВЛЕНИЯ РАСКЛАДКИ (QWERTY -> ЙЦУКЕН) ===
@@ -3626,25 +3630,11 @@ def capture_utm_tags():
     if not found:
         return
 
-    utm_data = session.get('utm_data', {})
+    utm_data = dict(session.get('utm_data') or {})
+    before = dict(utm_data)
     utm_data.update(found)
-    session['utm_data'] = utm_data
-    session.modified = True
-
-    # Инициализируем словарь в сессии, если его нет
-    if 'utm_data' not in session:
-        session['utm_data'] = {}
-
-    found_new = False
-    for param in tracking_params:
-        val = request.args.get(param)
-        if val:
-            session['utm_data'][param] = val
-            found_new = True
-
-    if found_new:
-        # Убедимся, что сессия обновилась
-        session.modified = True
+    if utm_data != before:
+        session['utm_data'] = utm_data
 
 
 # === API: КАСТОМНЫЙ ЭКСПОРТ ФИДА ===
