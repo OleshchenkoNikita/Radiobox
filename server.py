@@ -724,7 +724,15 @@ def api_logout():
         httponly=True,
         samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
     )
-    resp.delete_cookie(cookie_name, path='/', domain='radio-box.com.ua')
+    cookie_domain = app.config.get('SESSION_COOKIE_DOMAIN')
+    resp.delete_cookie(
+        cookie_name,
+        path='/',
+        domain=cookie_domain,
+        secure=app.config.get('SESSION_COOKIE_SECURE', True),
+        httponly=True,
+        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
+    )
     return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
@@ -1208,16 +1216,17 @@ def serve_admin_static_files(filename):
 @app.route('/admin/logout')
 def admin_logout():
     cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
+    cookie_domain = app.config.get('SESSION_COOKIE_DOMAIN')
     session.clear()
     resp = redirect('/admin/ru/login')
     resp.delete_cookie(
         cookie_name,
         path='/',
+        domain=cookie_domain,
         secure=app.config.get('SESSION_COOKIE_SECURE', True),
         httponly=True,
         samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
     )
-    resp.delete_cookie(cookie_name, path='/', domain='radio-box.com.ua')
     return resp
 
 # === АДМИНКА: СТРАНИЦЫ И API ===
@@ -4291,9 +4300,13 @@ def generate_gemini_chat_reply(ticket_id, latest_user_text, lang='ru'):
 @app.route('/api/chat/tickets', methods=['GET'])
 @limiter.exempt
 def public_get_chat_tickets():
+    # Эндпоинт работает строго по visitor_token и не должен зависеть от cookie-сессии
+    session.modified = False
     visitor_token = request.args.get('token', '').strip()
     if not visitor_token:
-        return jsonify({"success": True, "tickets": [], "total_unread": 0})
+        resp = jsonify({"success": True, "tickets": [], "total_unread": 0})
+        resp.headers['X-Session-Ignored'] = '1'
+        return resp
 
     with sqlite3.connect(DB_NAME) as conn:
         conn.row_factory = sqlite3.Row

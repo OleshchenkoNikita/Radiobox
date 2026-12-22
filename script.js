@@ -1761,11 +1761,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const isUA = document.documentElement.lang === 'uk' || location.pathname.includes('/ua/');
         if(confirm(isUA ? "Ви дійсно хочете вийти?" : "Вы действительно хотите выйти?")) {
             try {
-                // Ждем, пока сервер реально очистит сессию
-                await fetch('/api/logout', {
+                const res = await fetch('/api/logout', {
                     method: 'POST',
+                    cache: 'no-store',
                     credentials: 'same-origin'
                 });
+                if (!res.ok) {
+                    console.warn("Сервер вернул статус при выходе:", res.status);
+                }
             } catch (e) {
                 console.error("Ошибка при выходе на сервере:", e);
             }
@@ -1853,12 +1856,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadUserProfile() {
         // Проверка сессии
-        const userRaw = localStorage.getItem('rb_session_v1');
-        if (!userRaw) {
-            window.location.href = 'index.html';
-            return;
+        let user = null;
+        try {
+            const statusRes = await fetch('/api/user/status', {
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
+            const statusData = await statusRes.json();
+            if (statusData && statusData.is_logged_in && statusData.user) {
+                user = statusData.user;
+                localStorage.setItem('rb_session_v1', JSON.stringify(user));
+            } else {
+                localStorage.removeItem('rb_session_v1');
+                window.location.href = 'index.html';
+                return;
+            }
+        } catch (e) {
+            const userRaw = localStorage.getItem('rb_session_v1');
+            if (!userRaw) {
+                window.location.href = 'index.html';
+                return;
+            }
+            user = JSON.parse(userRaw);
         }
-        const user = JSON.parse(userRaw);
 
         // Заполняем сайдбар
         const nameEl = document.getElementById('profileName');
@@ -2461,9 +2481,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.addEventListener('rbSessionSynced', (e) => {
                     renderAuthBlock(e.detail || null);
                 });
-                window.addEventListener('pageshow', (e) => {
+                window.addEventListener('pageshow', async (e) => {
                     if (e.persisted) {
-                        syncSessionWithLocalStorage();
+                        await syncSessionWithLocalStorage();
+                        let latestUser = null;
+                        try { latestUser = JSON.parse(localStorage.getItem('rb_session_v1')); } catch {}
+                        renderAuthBlock(latestUser);
                     }
                 });
             }
