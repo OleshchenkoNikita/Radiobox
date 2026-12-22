@@ -55,7 +55,7 @@ app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
 limiter = Limiter(
     get_remote_address,
     app=app,
-    default_limits=["500 per day", "100 per hour"], # Базовый лимит для всех страниц (чтобы не парсили сайт)
+    default_limits=["5000 per day", "1200 per hour"], # Базовый лимит для всех страниц (чтобы не парсили сайт)
     storage_uri="memory://" # Храним счетчики в оперативной памяти
 )
 
