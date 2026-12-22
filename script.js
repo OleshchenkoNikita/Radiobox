@@ -1762,7 +1762,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if(confirm(isUA ? "Ви дійсно хочете вийти?" : "Вы действительно хотите выйти?")) {
             try {
                 // Ждем, пока сервер реально очистит сессию
-                await fetch('/admin/logout');
+                await fetch('/api/logout', {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                });
             } catch (e) {
                 console.error("Ошибка при выходе на сервере:", e);
             }

@@ -712,6 +712,18 @@ def login():
         else:
             return jsonify({"success": False, "error": "Неверный Email или пароль"})
 
+@app.route('/api/logout', methods=['POST'])
+def api_logout():
+    session.clear()
+    resp = jsonify({"success": True})
+    resp.delete_cookie(
+        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
+        path='/',
+        secure=True,
+        httponly=True,
+        samesite='Lax',
+    )
+    return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
 @app.route('/api/recover/send-code', methods=['POST'])
@@ -1193,8 +1205,16 @@ def serve_admin_static_files(filename):
 # 3. Выход
 @app.route('/admin/logout')
 def admin_logout():
-    session.clear() # Очистит и role, и user_id, и email
-    return redirect('/admin/ru/login')
+    session.clear()
+    resp = redirect('/admin/ru/login')
+    resp.delete_cookie(
+        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
+        path='/',
+        secure=True,
+        httponly=True,
+        samesite='Lax',
+    )
+    return resp
 
 # === АДМИНКА: СТРАНИЦЫ И API ===
 
