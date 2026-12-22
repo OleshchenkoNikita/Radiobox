@@ -45,9 +45,11 @@ app.wsgi_app = ProxyFix(
 app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024
 
 # 2. Безопасность сессионных Cookie
-app.config['SESSION_COOKIE_HTTPONLY'] = True # Запрещает JavaScript читать куки (защита от XSS)
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax' # Защита от CSRF-атак (межсайтовой подделки запросов)
+app.config['SESSION_COOKIE_NAME'] = 'rb_session'
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = True
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
 
 # Инициализация защиты от спама (Limiter)
 limiter = Limiter(

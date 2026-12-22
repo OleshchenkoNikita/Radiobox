@@ -2996,36 +2996,43 @@ async function loadHomeCategories() {
 }
 
 // === СИНХРОНИЗАЦИЯ СЕССИИ СЕРВЕРА И БРАУЗЕРА ===
+let _rbSessionSyncPromise = null;
 async function syncSessionWithLocalStorage() {
+    if (_rbSessionSyncPromise) return _rbSessionSyncPromise;
     const SESSION_KEY = 'rb_session_v1';
-    try {
-        const res = await fetch('/api/user/status');
-        const data = await res.json();
-
-        let localUser = null;
+    _rbSessionSyncPromise = (async () => {
         try {
-            const raw = localStorage.getItem(SESSION_KEY);
-            localUser = raw ? JSON.parse(raw) : null;
-        } catch(e) {}
+            const res = await fetch('/api/user/status', { cache: 'no-store' });
+            const data = await res.json();
 
-        if (data.is_logged_in) {
-            const currentSerialized = JSON.stringify(localUser || null);
-            const nextSerialized = JSON.stringify(data.user);
-            if (!localUser || localUser.id !== data.user.id || currentSerialized !== nextSerialized) {
-                localStorage.setItem(SESSION_KEY, nextSerialized);
-                location.reload();
+            let localUser = null;
+            try {
+                const raw = localStorage.getItem(SESSION_KEY);
+                localUser = raw ? JSON.parse(raw) : null;
+            } catch(e) {}
+
+            if (data.is_logged_in) {
+                const currentSerialized = JSON.stringify(localUser || null);
+                const nextSerialized = JSON.stringify(data.user);
+                if (!localUser || localUser.id !== data.user.id || currentSerialized !== nextSerialized) {
+                    localStorage.setItem(SESSION_KEY, nextSerialized);
+                    document.dispatchEvent(new CustomEvent('rbSessionSynced', { detail: data.user }));
+                }
+            } else {
+                // Если на сервере сессия пуста (вышли), а в браузере мы "в аккаунте"
+                if (localUser) {
+                    console.log("Синхронизация: сессия завершена.");
+                    localStorage.removeItem(SESSION_KEY);
+                    document.dispatchEvent(new CustomEvent('rbSessionSynced', { detail: null }));
+                }
             }
-        } else {
-            // Если на сервере сессия пуста (вышли), а в браузере мы "в аккаунте"
-            if (localUser) {
-                console.log("Синхронизация: сессия завершена.");
-                localStorage.removeItem(SESSION_KEY);
-                location.reload();
-            }
+        } catch (e) {
+            console.error("Sync error:", e);
+        } finally {
+            _rbSessionSyncPromise = null;
         }
-    } catch (e) {
-        console.error("Sync error:", e);
-    }
+    })();
+    return _rbSessionSyncPromise;
 }
 
 async function loadDynamicContacts() {
