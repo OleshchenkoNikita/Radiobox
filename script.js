@@ -141,10 +141,10 @@ window.escapeHTML = function(str) {
             const img = document.createElement('img');
             img.src = item.filename;
             img.alt = item.alt || '';
+            img.className = 'rb-slide__img';
             img.style.position = 'relative';
             img.style.width = '100%';
             img.style.height = '100%';
-            img.style.objectFit = 'contain';
             img.style.objectPosition = 'center';
             img.style.display = 'block';
 
