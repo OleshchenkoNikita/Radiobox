@@ -715,24 +715,39 @@ def login():
 @app.route('/api/logout', methods=['POST'])
 def api_logout():
     cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
+    before_uid = session.get('user_id')
+    before_keys = list(session.keys())
     session.clear()
+    session.modified = True
+    app.logger.info(
+        "[AUTH_LOGOUT] before_uid=%s before_keys=%s after_keys=%s cookie_rb_present=%s",
+        before_uid,
+        before_keys,
+        list(session.keys()),
+        bool(request.cookies.get(cookie_name)),
+    )
+
     resp = jsonify({"success": True})
-    resp.delete_cookie(
-        cookie_name,
-        path='/',
-        secure=app.config.get('SESSION_COOKIE_SECURE', True),
-        httponly=True,
-        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
-    )
+    secure = app.config.get('SESSION_COOKIE_SECURE', True)
+    samesite = app.config.get('SESSION_COOKIE_SAMESITE', 'Lax')
     cookie_domain = app.config.get('SESSION_COOKIE_DOMAIN')
-    resp.delete_cookie(
-        cookie_name,
-        path='/',
-        domain=cookie_domain,
-        secure=app.config.get('SESSION_COOKIE_SECURE', True),
-        httponly=True,
-        samesite=app.config.get('SESSION_COOKIE_SAMESITE', 'Lax'),
-    )
+
+    delete_kwargs = {
+        "path": "/",
+        "secure": secure,
+        "httponly": True,
+        "samesite": samesite,
+    }
+    resp.delete_cookie(cookie_name, **delete_kwargs)
+    if cookie_domain:
+        resp.delete_cookie(cookie_name, domain=cookie_domain, **delete_kwargs)
+
+    # Чистим cookie чата на сервере тоже (если ставилась сервером)
+    resp.delete_cookie("rb_chat_session_id", path="/", secure=secure, samesite=samesite)
+
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
     return resp
 
 # ОТПРАВКА КОДА (ТОЛЬКО EMAIL)
@@ -3506,11 +3521,20 @@ def superadmin_delete_user():
 
 @app.route('/api/user/status')
 def get_user_status():
-    if 'user_id' in session:
+    has_uid = 'user_id' in session
+    uid = session.get('user_id')
+    app.logger.info(
+        "[AUTH_STATUS] has_uid=%s uid=%s keys=%s cookie_rb=%s",
+        has_uid,
+        uid,
+        list(session.keys()),
+        bool(request.cookies.get(app.config.get('SESSION_COOKIE_NAME', 'rb_session'))),
+    )
+    if has_uid:
         return jsonify({
             "is_logged_in": True,
             "user": {
-                "id": session.get('user_id'),
+                "id": uid,
                 "email": session.get('email'),
                 "role": session.get('role')
             }
