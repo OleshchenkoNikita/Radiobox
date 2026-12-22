@@ -89,10 +89,11 @@ def add_security_headers(response):
 
     # Запрещаем кэширование API, админки и HTML-страниц
     if request.path.startswith('/api/') or request.path.startswith('/admin') or request.path.startswith(
-            '/superadmin') or response.mimetype == 'text/html':
+            '/superadmin') or response.mimetype == 'text/html' or response.status_code in (301, 302):
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0, private'
         response.headers['Pragma'] = 'no-cache'
         response.headers['Expires'] = '0'
+        response.headers['Vary'] = 'Cookie'
 
     return response
 
@@ -3610,9 +3611,23 @@ def merchant_feed_ru():
 
 @app.before_request
 def capture_utm_tags():
-    # Список параметров, которые нужно отслеживать
-    tracking_params = ['gclid', 'gbraid', 'wbraid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term',
-                       'utm_content']
+    if request.path.startswith(('/api/', '/admin', '/superadmin', '/assets/', '/static/')):
+        return
+    if '.' in request.path.rsplit('/', 1)[-1] and not request.path.endswith('.html'):
+        return
+
+    tracking_params = [
+        'gclid', 'gbraid', 'wbraid', 'utm_source',
+        'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'
+    ]
+    found = {p: request.args.get(p) for p in tracking_params if request.args.get(p)}
+    if not found:
+        return
+
+    utm_data = session.get('utm_data', {})
+    utm_data.update(found)
+    session['utm_data'] = utm_data
+    session.modified = True
 
     # Инициализируем словарь в сессии, если его нет
     if 'utm_data' not in session:

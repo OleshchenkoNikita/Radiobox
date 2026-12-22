@@ -3009,10 +3009,10 @@ async function syncSessionWithLocalStorage() {
         } catch(e) {}
 
         if (data.is_logged_in) {
-            // Если на сервере сессия есть, а в браузере пусто ИЛИ ID не совпадает
-            if (!localUser || localUser.id !== data.user.id) {
-                console.log("Синхронизация: данные сессии обновлены.");
-                localStorage.setItem(SESSION_KEY, JSON.stringify(data.user));
+            const currentSerialized = JSON.stringify(localUser || null);
+            const nextSerialized = JSON.stringify(data.user);
+            if (!localUser || localUser.id !== data.user.id || currentSerialized !== nextSerialized) {
+                localStorage.setItem(SESSION_KEY, nextSerialized);
                 location.reload();
             }
         } else {
