@@ -719,12 +719,10 @@ def api_logout():
     before_keys = list(session.keys())
     session.clear()
     session.modified = True
-    app.logger.info(
-        "[AUTH_LOGOUT] before_uid=%s before_keys=%s after_keys=%s cookie_rb_present=%s",
-        before_uid,
-        before_keys,
-        list(session.keys()),
-        bool(request.cookies.get(cookie_name)),
+    print(
+        f"[AUTH_LOGOUT] before_uid={before_uid} before_keys={before_keys} "
+        f"after_keys={list(session.keys())} cookie_rb={bool(request.cookies.get(cookie_name))}",
+        flush=True,
     )
 
     resp = jsonify({"success": True})
@@ -3523,12 +3521,11 @@ def superadmin_delete_user():
 def get_user_status():
     has_uid = 'user_id' in session
     uid = session.get('user_id')
-    app.logger.info(
-        "[AUTH_STATUS] has_uid=%s uid=%s keys=%s cookie_rb=%s",
-        has_uid,
-        uid,
-        list(session.keys()),
-        bool(request.cookies.get(app.config.get('SESSION_COOKIE_NAME', 'rb_session'))),
+    cookie_name = app.config.get('SESSION_COOKIE_NAME', 'rb_session')
+    print(
+        f"[AUTH_STATUS] has_uid={has_uid} uid={uid} keys={list(session.keys())} "
+        f"cookie_rb={bool(request.cookies.get(cookie_name))}",
+        flush=True,
     )
     if has_uid:
         return jsonify({
