@@ -677,16 +677,21 @@ def register():
 @app.route('/api/login', methods=['POST'])
 @limiter.limit("3 per minute")
 def login():
-    data = request.json
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip()
+    password = data.get('password') or ''
+    if not email or not password:
+        return jsonify({"success": False, "error": "Неверный Email или пароль"}), 400
+
     session.clear()
 
     with sqlite3.connect(DB_NAME) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM users WHERE email = ?', (data['email'],))
+        cursor.execute('SELECT * FROM users WHERE email = ?', (email,))
         user = cursor.fetchone()
 
-        if user and check_password_hash(user['password'], data['password']):
+        if user and check_password_hash(user['password'], password):
             # Сохраняем всё необходимое в сессию
             session['user_id'] = user['id']
             session['email'] = user['email']
