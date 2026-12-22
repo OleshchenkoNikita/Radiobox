@@ -140,8 +140,14 @@ window.escapeHTML = function(str) {
             // Картинка
             const img = document.createElement('img');
             img.src = item.filename;
-             if (item.css_style) {
-                img.style.cssText = item.css_style;
+            img.style.position = 'absolute';
+            img.style.top = '0';
+            img.style.left = '0';
+            img.style.width = '100%';
+            img.style.height = '100%';
+            img.style.objectFit = 'cover';
+            if (item.css_style) {
+                img.style.cssText += `;${item.css_style}`;
                 img.style.position = 'absolute';
                 img.style.top = '0';
                 img.style.left = '0';
@@ -161,7 +167,8 @@ window.escapeHTML = function(str) {
             const r = await fetch('/api/banners');
             const data = await r.json();
 
-            if (data.success && data.banners.length > 0) {
+            const banners = Array.isArray(data.banners) ? data.banners : [];
+            if (data.success && banners.length > 0) {
                 const width = window.innerWidth;
                 let currentDevice = 'pc';
 
@@ -174,10 +181,10 @@ window.escapeHTML = function(str) {
                 const currentLang = isUA ? 'ua' : 'ru';
 
                 // 1. Фильтруем по языку (все баннеры, где target_lang === 'all' ИЛИ совпадает с текущим языком)
-                let langFiltered = data.banners.filter(b => !b.target_lang || b.target_lang === 'all' || b.target_lang === currentLang);
+                const langFiltered = banners.filter(b => !b.target_lang || b.target_lang === 'all' || b.target_lang === currentLang);
 
-                // 2. Пытаемся найти баннеры именно для текущего устройства
-                let deviceFiltered = langFiltered.filter(b => b.device_type === currentDevice);
+                // 2. Ищем баннеры для текущего устройства (или универсальные all / без указания типа)
+                let deviceFiltered = langFiltered.filter(b => !b.device_type || b.device_type === 'all' || b.device_type === currentDevice);
 
                 // 3. Если для мобилы/планшета ничего не залили, берем PC-версию
                 if (deviceFiltered.length === 0) {
@@ -192,7 +199,39 @@ window.escapeHTML = function(str) {
         return [];
     }
 
-    let idx = 0, count = 0, allow = true, timer = null;
+    let idx = 0, count = 0, allow = true, timer = null, endTimer = null, activeOnEnd = null;
+
+    function waitTransitionEnd(cb, fallbackMs = 800) {
+        if (activeOnEnd) {
+            track.removeEventListener('transitionend', activeOnEnd);
+            activeOnEnd = null;
+        }
+        if (endTimer) {
+            clearTimeout(endTimer);
+            endTimer = null;
+        }
+
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            if (activeOnEnd) {
+                track.removeEventListener('transitionend', activeOnEnd);
+                activeOnEnd = null;
+            }
+            if (endTimer) {
+                clearTimeout(endTimer);
+                endTimer = null;
+            }
+            cb();
+        };
+
+        activeOnEnd = (e) => {
+            if (e.target === track) finish();
+        };
+        track.addEventListener('transitionend', activeOnEnd, { once: true });
+        endTimer = setTimeout(finish, fallbackMs);
+    }
 
     function translateTo(i, animate = true) {
         if (!animate) {
@@ -206,24 +245,22 @@ window.escapeHTML = function(str) {
     }
 
     function stepForward() {
-        if (!allow) return;
+        if (!allow || count <= 1) return;
         allow = false;
         idx++;
         translateTo(idx, true);
-        const onEnd = () => {
-            track.removeEventListener('transitionend', onEnd);
+        waitTransitionEnd(() => {
             if (idx === count) {
                 idx = 0;
                 translateTo(0, false);
             }
             setActiveDot(idx);
             allow = true;
-        };
-        track.addEventListener('transitionend', onEnd, { once: true });
+        });
     }
 
     function stepBackward() {
-        if (!allow) return;
+        if (!allow || count <= 1) return;
         allow = false;
         if (idx === 0) {
             translateTo(count, false);
@@ -233,12 +270,10 @@ window.escapeHTML = function(str) {
             idx--;
             translateTo(idx, true);
         }
-        const onEnd = () => {
-            track.removeEventListener('transitionend', onEnd);
+        waitTransitionEnd(() => {
             setActiveDot(idx);
             allow = true;
-        };
-        track.addEventListener('transitionend', onEnd, { once: true });
+        });
     }
 
     function startAutoplay() { stopAutoplay(); timer = setInterval(stepForward, AUTOPLAY_MS); }
@@ -278,14 +313,18 @@ window.escapeHTML = function(str) {
 
         // Клики по точкам
         dots.addEventListener('click', e => {
+            if (!allow) return;
             const btn = e.target.closest('.rb-dot');
             if (!btn) return;
             const target = [...dots.querySelectorAll('.rb-dot')].indexOf(btn);
             if (target !== -1 && target !== idx) {
-                // Упрощенный прыжок
+                allow = false;
                 idx = target;
                 translateTo(idx, true);
-                setActiveDot(idx);
+                waitTransitionEnd(() => {
+                    setActiveDot(idx);
+                    allow = true;
+                });
                 restartAutoplay();
             }
         });
