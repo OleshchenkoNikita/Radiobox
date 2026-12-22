@@ -137,20 +137,27 @@ window.escapeHTML = function(str) {
             return s;
 
         } else {
-            // Картинка
+            // Картинка: показываем целиком без обрезки, сохраняя совместимость с кроппером
             const img = document.createElement('img');
             img.src = item.filename;
-            img.style.position = 'absolute';
-            img.style.top = '0';
-            img.style.left = '0';
+            img.alt = item.alt || '';
+            img.style.position = 'relative';
             img.style.width = '100%';
             img.style.height = '100%';
-            img.style.objectFit = 'cover';
+            img.style.objectFit = 'contain';
+            img.style.objectPosition = 'center';
+            img.style.display = 'block';
+
             if (item.css_style) {
-                img.style.cssText += `;${item.css_style}`;
-                img.style.position = 'absolute';
-                img.style.top = '0';
-                img.style.left = '0';
+                // Берём только безопасные свойства позиционирования/обрезки, не сбивая вписывание
+                const safeCss = String(item.css_style)
+                    .split(';')
+                    .map(rule => rule.trim())
+                    .filter(rule => rule && !/^(width|height|position|top|left|right|bottom|transform|object-fit)\s*:/i.test(rule))
+                    .join('; ');
+                if (safeCss) {
+                    img.style.cssText += `;${safeCss}`;
+                }
             }
             s.appendChild(img);
         }

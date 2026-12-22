@@ -4,9 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Банери — RadioBox Admin</title>
-    <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.css">
-
+    <link rel="stylesheet" href="/styles.css">
     <style>
         body { background: #f1f5f9; padding: 0; margin: 0; display: flex; height: 100vh; overflow: hidden; }
         .sidebar { width: 250px; background: #0d2b4e; color: white; display: flex; flex-direction: column; flex-shrink: 0; }
@@ -36,22 +35,83 @@
         .btn-icon { width: 30px; height: 30px; border: 1px solid #e2e8f0; border-radius: 6px; background: white; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #64748b; }
         .btn-icon:hover { color: #0f172a; border-color: #cbd5e1; }
         .btn-icon.red:hover { background: #fee2e2; color: #ef4444; border-color: #fca5a5; }
+
+        /* Sortable ghost */
         .sortable-ghost { opacity: 0.5; background: #eff6ff; border: 1px dashed #189BFF; }
+
         .admin-lang { font-size:14px; font-weight:600; margin-right: 20px; }
         .admin-lang a { text-decoration:none; color:#94a3b8; margin-left:8px; }
         .admin-lang a.active { color:#0f172a; text-decoration:underline; }
 
-        /* Модальное окно для Кропа */
-        .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: none; align-items: center; justify-content: center; z-index: 1000; }
-        .modal.active { display: flex; }
-        .modal-content { background: white; padding: 20px; border-radius: 8px; width: 90%; max-width: 800px; max-height: 90vh; display: flex; flex-direction: column; }
-        .crop-container { flex: 1; background: #333; overflow: hidden; max-height: 60vh; }
-        .crop-container img { max-width: 100%; }
-        .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
-    </style>
+        /* === СТИЛІ МОДАЛЬНОГО ВІКНА (CROP) === */
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5); /* Напівпрозорий фон */
+            display: none;               /* Приховано за замовчуванням! */
+            align-items: center;
+            justify-content: center;
+            z-index: 2000;               /* Поверх усього */
+        }
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+        /* Цей клас додає JS, коли потрібно показати вікно */
+        .modal.active {
+            display: flex;
+        }
+
+        .modal-content {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            width: 90%;
+            max-width: 800px;
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+
+        .crop-container {
+            flex: 1;
+            background: #333;
+            overflow: hidden;
+            max-height: 60vh;
+            min-height: 300px; /* Щоб не сплющилося */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .crop-container img {
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        .cropper-stage .cropper-container {
+            width: 100% !important;
+            height: 100% !important;
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        .cropper-stage .cropper-container img {
+            display: block;
+            max-width: none !important;
+            max-height: none !important;
+        }
+
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 20px;
+        }
+    </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
     <script src="/admin/admin.js" defer></script>
 </head>
 <body>
@@ -74,27 +134,31 @@
 
     <main class="main-content">
         <div class="page-header">
-            <h1 style="margin:0; font-size:24px;">Управління банерами</h1>
+            <h1 style="margin:0; font-size:24px;">Керування банерами</h1>
             <div style="display:flex; align-items:center;">
                 <div class="admin-lang">
                     <a href="/admin/ru/banners">RU</a>
                     <a href="/admin/ua/banners" class="active">UA</a>
                 </div>
-
                 <input type="file" id="bannerUpload" style="display:none" accept="image/*,video/mp4,video/webm" onchange="AdminBanners.handleFileSelect(this)">
-
                 <button class="btn-primary" onclick="openBannerModal()">+ Завантажити (Фото/Відео)</button>
             </div>
         </div>
 
         <p style="color:#64748b; font-size:14px; margin-top:-10px; margin-bottom:20px;">
-            Перетягуйте банери, щоб змінити їх порядок на головній. Завантажуйте зображення (з можливістю обрізки) або коротке відео.
+            Перетягуйте банери, щоб змінювати їхній порядок на головній. Підтримуються: JPG, PNG, WEBP, MP4, WEBM.
         </p>
 
         <div id="bannersGrid" class="banners-grid">
             <div style="grid-column:1/-1; text-align:center; padding:20px;">Завантаження...</div>
         </div>
     </main>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            AdminBanners.init();
+        });
+    </script>
 
     <div id="cropModal" class="modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 1000; align-items: center; justify-content: center;">
         <div class="modal-content" style="background: white; padding: 25px; border-radius: 12px; max-width: 900px; width: 95%; position: relative; max-height: 95vh; overflow-y: auto;">
@@ -106,7 +170,7 @@
                     <select name="device_type" id="deviceTypeSelect" class="form-control" required style="width: 100%; padding: 8px;">
                         <option value="pc">Комп'ютер (PC) — 1920x600</option>
                         <option value="tablet">Планшет (Tablet) — 1200x800</option>
-                        <option value="mobile">Телефон (Mobile) — 1200х400 (співвідношення: 3 до 1)</option>
+                        <option value="mobile">Телефон (Mobile) — 1200х400 (співвідношення 3 до 1)</option>
                     </select>
                 </div>
 
@@ -126,19 +190,15 @@
                 </div>
 
                 <div id="cropWrapper" style="display:none; margin-bottom: 15px;">
-                    <label>Налаштуйте область (Кроппер):</label>
-                    <div style="max-height: 600px; overflow: hidden; border: 1px solid #ddd; background: #f8f8f8; display: flex; justify-content: center;">
-                        <img id="cropImage" src="" style="max-width: 100%; display: block;">
+                    <label>Налаштуйте область (Кропер):</label>
+                    <div class="cropper-stage" style="height: 420px; max-height: 60vh; width: 100%; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; position: relative;">
+                        <img id="cropImage" src="" alt="" style="display: block; width: 100%; height: 100%;">
                     </div>
                 </div>
 
-                <div class="alert alert-info" style="font-size: 13px; margin-top: 15px; background: #eef6ff; border: 1px solid #d0e3ff; padding: 10px; border-radius: 6px;">
-                    <strong>Рекомендовані роздільні здатності:</strong>
-                    <ul style="margin: 5px 0 0 15px; padding: 0;">
-                        <li><b>PC:</b> 1920x600 пікселів (широкий)</li>
-                        <li><b>Tablet:</b> 1200x800 пікселів (альбомний)</li>
-                        <li><b>Mobile:</b> 800x1200 пікселів (вертикальний)</li>
-                    </ul>
+                <div id="videoPreviewWrapper" style="display:none; margin-bottom: 15px;">
+                    <label>Попередній перегляд відео:</label>
+                    <video id="bannerVideoPreview" controls muted playsinline preload="metadata" style="width:100%; max-height:360px; background:#000; border-radius:6px; display:block;"></video>
                 </div>
 
                 <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
@@ -149,10 +209,5 @@
         </div>
     </div>
 
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            AdminBanners.init();
-        });
-    </script>
 </body>
 </html>

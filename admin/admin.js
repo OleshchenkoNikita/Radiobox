@@ -1581,6 +1581,13 @@ const AdminBanners = {
             e.preventDefault();
             this.confirmSave(); // Вызываем сохранение
         });
+
+        document.getElementById('deviceTypeSelect')?.addEventListener('change', () => {
+            const img = document.getElementById('cropImage');
+            if (this.cropper && img && img.complete && img.naturalWidth) {
+                this.cropper.setAspectRatio(this.getAspectRatioByDevice());
+            }
+        });
     },
 
     confirmSave: function() {
@@ -1655,11 +1662,12 @@ const AdminBanners = {
                 // 3. pointer-events: none осталось на видео, чтобы не было кнопок браузера
                 mediaHtml = `
                 <div style="position:relative; width:100%; height:120px; overflow:hidden; background:#000; cursor: pointer;"
-                     onmouseenter="const v = this.querySelector('video'); v.play();"
-                     onmouseleave="const v = this.querySelector('video'); v.pause(); v.currentTime = 0;">
+                     onmouseenter="const v = this.querySelector('video'); if (v && v.readyState < 2) v.load(); v?.play()?.catch(() => {});"
+                     onmouseleave="const v = this.querySelector('video'); if (v) { v.pause(); v.currentTime = 0; }">
 
                     <video src="${b.filename}"
-                           style="width:100%; height:100%; object-fit:contain; ${b.css_style}; pointer-events: none;"
+                           preload="metadata"
+                           style="width:100%; height:100%; object-fit:contain; ${b.css_style || ''}; pointer-events: none;"
                            muted loop playsinline disablepictureinpicture tabindex="-1">
                     </video>
 
@@ -1707,19 +1715,39 @@ const AdminBanners = {
         this.currentFile = input.files[0];
 
         const wrapper = document.getElementById('cropWrapper');
+        const videoWrapper = document.getElementById('videoPreviewWrapper');
+        const videoEl = document.getElementById('bannerVideoPreview');
         const image = document.getElementById('cropImage');
 
+        if (this.cropper) {
+            this.cropper.destroy();
+            this.cropper = null;
+        }
+
         if (this.currentFile.type.startsWith('image/')) {
+            if (videoWrapper) videoWrapper.style.display = 'none';
+            if (videoEl) { videoEl.pause(); videoEl.removeAttribute('src'); videoEl.load(); }
+
             const reader = new FileReader();
             reader.onload = (e) => {
-                image.src = e.target.result;
                 wrapper.style.display = 'block';
-                this.initCropper(image);
+                image.onload = () => {
+                    image.onload = null;
+                    this.initCropper(image);
+                };
+                image.src = e.target.result;
             };
             reader.readAsDataURL(this.currentFile);
-        } else {
-            // Для видео кроп не делаем (пока), просто прячем превью
+        } else if (this.currentFile.type.startsWith('video/')) {
             wrapper.style.display = 'none';
+            if (videoWrapper && videoEl) {
+                const url = URL.createObjectURL(this.currentFile);
+                videoEl.src = url;
+                videoWrapper.style.display = 'block';
+            }
+        } else {
+            wrapper.style.display = 'none';
+            if (videoWrapper) videoWrapper.style.display = 'none';
         }
     },
 
@@ -1734,17 +1762,42 @@ const AdminBanners = {
         const selectDevice = document.getElementById('deviceTypeSelect');
         if (selectDevice && deviceType) selectDevice.value = deviceType;
 
-        // ПРЕДУСТАНОВКА ЯЗЫКА
         const selectLang = document.getElementById('targetLangSelect');
         if (selectLang && targetLang) selectLang.value = targetLang;
 
         document.getElementById('fileInputGroup').style.display = 'none';
 
+        const wrapper = document.getElementById('cropWrapper');
+        const videoWrapper = document.getElementById('videoPreviewWrapper');
+        const videoEl = document.getElementById('bannerVideoPreview');
         const image = document.getElementById('cropImage');
-        image.src = src;
-        document.getElementById('cropWrapper').style.display = 'block';
 
-        setTimeout(() => this.initCropper(image), 100);
+        if (this.cropper) {
+            this.cropper.destroy();
+            this.cropper = null;
+        }
+
+        if (type === 'video') {
+            wrapper.style.display = 'none';
+            if (videoWrapper && videoEl) {
+                videoEl.pause();
+                videoEl.src = src;
+                videoEl.load();
+                videoWrapper.style.display = 'block';
+                videoEl.play().catch(() => {});
+            }
+            return;
+        }
+
+        if (videoWrapper) videoWrapper.style.display = 'none';
+        if (videoEl) { videoEl.pause(); videoEl.removeAttribute('src'); videoEl.load(); }
+
+        wrapper.style.display = 'block';
+        image.onload = () => {
+            image.onload = null;
+            this.initCropper(image);
+        };
+        image.src = src;
     },
 
     // --- ЛОГИКА ВИДЕО: Получить кадр ---
@@ -1778,19 +1831,49 @@ const AdminBanners = {
     },
 
     // --- ЗАПУСК КРОППЕРА (ОБЩИЙ) ---
+    getAspectRatioByDevice: function() {
+        const device = document.getElementById('deviceTypeSelect')?.value;
+        if (device === 'pc') return 1920 / 600;
+        if (device === 'tablet') return 1200 / 800;
+        if (device === 'mobile') return 1200 / 400;
+        return NaN;
+    },
+
     initCropper: function(image) {
-        if (this.cropper) this.cropper.destroy();
-        this.cropper = new Cropper(image, {
-            viewMode: 1,
-            dragMode: 'move',
-            autoCropArea: 1,
-            restore: false,
-            guides: true,
-            center: true,
-            highlight: false,
-            cropBoxMovable: true,
-            cropBoxResizable: true,
-            toggleDragModeOnDblclick: false,
+        if (this.cropper) {
+            this.cropper.destroy();
+            this.cropper = null;
+        }
+        const ratio = this.getAspectRatioByDevice();
+        requestAnimationFrame(() => {
+            this.cropper = new Cropper(image, {
+                viewMode: 1,
+                dragMode: 'crop',
+                aspectRatio: ratio,
+                autoCropArea: 1,
+                responsive: true,
+                restore: false,
+                guides: true,
+                center: true,
+                highlight: true,
+                background: false,
+                cropBoxMovable: true,
+                cropBoxResizable: true,
+                toggleDragModeOnDblclick: false,
+                ready: () => {
+                    const containerData = this.cropper.getContainerData();
+                    const canvasData = this.cropper.getCanvasData();
+                    if (containerData.height && canvasData.height < containerData.height) {
+                        const scale = containerData.height / canvasData.height;
+                        this.cropper.setCanvasData({
+                            left: (containerData.width - canvasData.width * scale) / 2,
+                            top: 0,
+                            width: canvasData.width * scale,
+                            height: containerData.height
+                        });
+                    }
+                }
+            });
         });
     },
 
@@ -2328,6 +2411,7 @@ function openBannerModal() {
         // Сбрасываем флаги, чтобы скрипт понимал: это НОВЫЙ баннер
         AdminBanners.isEditMode = false;
         AdminBanners.editId = null;
+        AdminBanners.currentFile = null;
 
         // Сбрасываем форму
         document.getElementById('addBannerForm').reset();
@@ -2337,6 +2421,15 @@ function openBannerModal() {
         if (fileGroup) fileGroup.style.display = 'block';
 
         document.getElementById('cropWrapper').style.display = 'none';
+
+        const videoWrapper = document.getElementById('videoPreviewWrapper');
+        const videoEl = document.getElementById('bannerVideoPreview');
+        if (videoEl) {
+            videoEl.pause();
+            videoEl.removeAttribute('src');
+            videoEl.load();
+        }
+        if (videoWrapper) videoWrapper.style.display = 'none';
     }
 }
 
@@ -2350,6 +2443,15 @@ function closeBannerModal() {
         const image = document.getElementById('cropImage');
         if (image) image.src = '';
 
+        const videoEl = document.getElementById('bannerVideoPreview');
+        const videoWrapper = document.getElementById('videoPreviewWrapper');
+        if (videoEl) {
+            videoEl.pause();
+            videoEl.removeAttribute('src');
+            videoEl.load();
+        }
+        if (videoWrapper) videoWrapper.style.display = 'none';
+
         if (AdminBanners.cropper) {
             AdminBanners.cropper.destroy();
             AdminBanners.cropper = null;
@@ -2357,24 +2459,7 @@ function closeBannerModal() {
     }
 }
 
-// 3. Обработка выбора файла (показ превью)
-document.getElementById('bannerFileInput')?.addEventListener('change', function(e) {
-    const file = e.target.files[0];
-    const wrapper = document.getElementById('cropWrapper');
-    const img = document.getElementById('cropImage');
-
-    if (file && file.type.startsWith('image/')) {
-        const reader = new FileReader();
-        reader.onload = function(event) {
-            img.src = event.target.result;
-            wrapper.style.display = 'block';
-        };
-        reader.readAsDataURL(file);
-    } else {
-        // Если это видео, просто скрываем превью (или можно добавить иконку видео)
-        wrapper.style.display = 'none';
-    }
-});
+// Обработка выбора файла выполняется через AdminBanners.init() -> handleFileSelect
 
 // === УПРАВЛЕНИЕ РУЧНОЙ ВЫГРУЗКОЙ ФИДА ===
 const AdminExportFeed = {
