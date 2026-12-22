@@ -1209,12 +1209,11 @@ def admin_logout():
     session.clear()
     resp = redirect('/admin/ru/login')
     resp.delete_cookie(
-        'rb_session',
+        app.config.get('SESSION_COOKIE_NAME', 'rb_session'),
         path='/',
-        domain='radio-box.com.ua',
         secure=True,
         httponly=True,
-        samesite='Lax'
+        samesite='Lax',
     )
     return resp
 
