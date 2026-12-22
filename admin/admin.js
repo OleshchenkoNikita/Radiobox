@@ -1585,7 +1585,7 @@ const AdminBanners = {
         document.getElementById('deviceTypeSelect')?.addEventListener('change', () => {
             const img = document.getElementById('cropImage');
             if (this.cropper && img && img.complete && img.naturalWidth) {
-                this.cropper.setAspectRatio(this.getAspectRatioByDevice());
+                this.cropper.setAspectRatio(NaN);
             }
         });
     },
@@ -1832,20 +1832,22 @@ const AdminBanners = {
 
     // --- ЗАПУСК КРОППЕРА (ОБЩИЙ) ---
     getAspectRatioByDevice: function() {
-        const device = document.getElementById('deviceTypeSelect')?.value;
-        if (device === 'pc') return 1920 / 600;
-        if (device === 'tablet') return 1200 / 800;
-        if (device === 'mobile') return 1200 / 400;
+        // Свободное выделение без привязки к пропорциям устройства
         return NaN;
     },
 
     initCropper: function(image) {
+        if (typeof Cropper === 'undefined') {
+            console.error('Cropper не загрузился (проверь CSP / сеть для cropper.min.js)');
+            return;
+        }
         if (this.cropper) {
             this.cropper.destroy();
             this.cropper = null;
         }
         const ratio = this.getAspectRatioByDevice();
         requestAnimationFrame(() => {
+            if (!image.naturalWidth) return;
             this.cropper = new Cropper(image, {
                 viewMode: 1,
                 dragMode: 'crop',
@@ -1862,16 +1864,31 @@ const AdminBanners = {
                 toggleDragModeOnDblclick: false,
                 ready: () => {
                     const containerData = this.cropper.getContainerData();
-                    const canvasData = this.cropper.getCanvasData();
-                    if (containerData.height && canvasData.height < containerData.height) {
-                        const scale = containerData.height / canvasData.height;
-                        this.cropper.setCanvasData({
-                            left: (containerData.width - canvasData.width * scale) / 2,
-                            top: 0,
-                            width: canvasData.width * scale,
-                            height: containerData.height
-                        });
-                    }
+                    const imageData = this.cropper.getImageData();
+
+                    const scale = Math.min(
+                        containerData.width / imageData.naturalWidth,
+                        containerData.height / imageData.naturalHeight
+                    );
+                    const canvasWidth = imageData.naturalWidth * scale;
+                    const canvasHeight = imageData.naturalHeight * scale;
+                    const left = (containerData.width - canvasWidth) / 2;
+                    const top = (containerData.height - canvasHeight) / 2;
+
+                    this.cropper.setCanvasData({
+                        left,
+                        top,
+                        width: canvasWidth,
+                        height: canvasHeight
+                    });
+
+                    // Рамка выделения ровно на всё фото целиком
+                    this.cropper.setCropBoxData({
+                        left,
+                        top,
+                        width: canvasWidth,
+                        height: canvasHeight
+                    });
                 }
             });
         });
