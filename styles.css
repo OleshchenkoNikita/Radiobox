@@ -3023,6 +3023,25 @@ video::-webkit-media-controls-panel {
         padding: 0 12px !important;
     }
 
+    /* Логотип 64x64 только на телефонах */
+    .brand-logo {
+        width: 64px !important;
+        height: 64px !important;
+    }
+
+    /* Прижимаем логотип ближе к кнопке меню, не растягивая .brand */
+    .white-inner {
+        justify-content: flex-start !important;
+        gap: 6px !important;
+    }
+
+    .brand {
+        flex: 0 1 auto !important;
+        justify-content: flex-start !important;
+        gap: 8px !important;
+        margin-left: 2px !important;
+    }
+
     /* Уменьшаем отступы между крупными блоками до 20px */
     .groups, .showcase {
         margin-top: 20px !important;
