@@ -257,7 +257,7 @@ const Admin = {
                            style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:14px;">
 
                     <div style="margin-top:8px; color:#475569;">
-                        ${payMethod} ${order.pay_status==='paid'?'<span style="color:green; font-weight:bold; margin-left:5px;">(Опл)</span>':''}
+                        ${payMethod} ${order.pay_status==='paid'?'<span style="color:green; font-weight:bold; margin-left:5px;">(Оплачено)</span>':''}
                     </div>
                 </td>
 
