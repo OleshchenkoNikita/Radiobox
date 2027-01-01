@@ -2691,19 +2691,28 @@ def send_to_keepincrm(order_id, crm_data, items, total_sum):
             'lead': True
         }
 
-    try:
-        url = 'https://api.keepincrm.com/v1/agreements'
-        r = requests.post(url, json=payload, headers=headers, timeout=10)
-        if r.status_code in [200, 201]:
-            crm_id = r.json().get('id')
-            print(f"✅ Успех! Сделка #{order_id} создана в KeepinCRM (CRM ID: {crm_id}) на имя '{person_name}'")
-            return crm_id
-        else:
+    url = 'https://api.keepincrm.com/v1/agreements'
+    timeouts = ((5, 25), (5, 35))  # (connect_timeout, read_timeout) на попытку
+
+    for attempt, req_timeout in enumerate(timeouts, start=1):
+        try:
+            r = requests.post(url, json=payload, headers=headers, timeout=req_timeout)
+            if r.status_code in [200, 201]:
+                crm_id = r.json().get('id')
+                print(f"✅ Успех! Сделка #{order_id} создана в KeepinCRM (CRM ID: {crm_id}) на имя '{person_name}'")
+                return crm_id
             print(f"❌ Ошибка KeepinCRM ({r.status_code}): {r.text}")
-        return None
-    except Exception as e:
-        print(f"❌ Критическая ошибка: {e}")
-        return None
+            return None
+        except requests.exceptions.Timeout as e:
+            print(f"⏳ Таймаут KeepinCRM (попытка {attempt}/{len(timeouts)}, timeout={req_timeout}): {e}")
+            if attempt < len(timeouts):
+                time.sleep(2)
+        except Exception as e:
+            print(f"❌ Критическая ошибка: {e}")
+            return None
+
+    print(f"❌ Не удалось создать сделку #{order_id} в KeepinCRM после {len(timeouts)} попыток")
+    return None
 
 @app.route('/api/admin/import_prom', methods=['POST'])
 @role_required('manager', 'superadmin')
